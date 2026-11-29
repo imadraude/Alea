@@ -6,11 +6,6 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.ui.Modifier
 import com.alea.trng.core.TrngEngine
 import com.alea.trng.data.AppStorage
 import com.alea.trng.data.HapticsHelper
@@ -42,14 +37,12 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             AleaTheme {
-                Box(modifier = Modifier.windowInsetsPadding(WindowInsets.safeDrawing)) {
-                    AleaApp(
-                        trng = trngEngine,
-                        storage = storage,
-                        hardwareManager = hardwareManager,
-                        haptics = hapticsHelper
-                    )
-                }
+                AleaApp(
+                    trng = trngEngine,
+                    storage = storage,
+                    hardwareManager = hardwareManager,
+                    haptics = hapticsHelper
+                )
             }
         }
     }

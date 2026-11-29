@@ -153,7 +153,11 @@ fun CoinScreen(
             ) {
                 listOf(1, 3, 5, 10).forEach { count ->
                     TactileChip(
-                        text = if (count == 1) "1 монета" else "$count монет",
+                        text = when (count) {
+                            1 -> "1 монета"
+                            3 -> "3 монети"
+                            else -> "$count монет"
+                        },
                         selected = coinCount == count,
                         onClick = { coinCount = count },
                         modifier = Modifier.weight(1f)
@@ -222,7 +226,11 @@ fun CoinScreen(
             ) {
                 CoinArtwork(
                     isHeads = showFront,
-                    modifier = Modifier.fillMaxSize()
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            rotationX = if (showFront) 0f else 180f
+                        }
                 )
             }
 

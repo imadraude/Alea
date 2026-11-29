@@ -356,15 +356,20 @@ fun TactileChip(
         color = bg,
         border = BorderStroke(1.dp, border)
     ) {
-        Text(
-            text = text,
-            modifier = Modifier.padding(horizontal = 13.dp, vertical = 8.dp),
-            style = MaterialTheme.typography.bodyMedium.copy(
-                fontFamily = FontFamily.SansSerif
-            ),
-            color = fg,
-            maxLines = 1
-        )
+        Box(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = text,
+                style = MaterialTheme.typography.bodyMedium.copy(
+                    fontFamily = FontFamily.SansSerif
+                ),
+                color = fg,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
     }
 }
 
