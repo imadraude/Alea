@@ -109,6 +109,12 @@ class AppStorage(context: Context) {
         prefs.edit().remove(KEY_HISTORY).apply()
     }
 
+    fun deleteHistoryEntry(id: Long) {
+        val updated = _history.value.filterNot { it.id == id }
+        _history.value = updated
+        persistHistory(updated)
+    }
+
     fun savePreset(preset: SavedPreset) {
         val current = _presets.value.toMutableList()
         val idx = current.indexOfFirst { it.id == preset.id }

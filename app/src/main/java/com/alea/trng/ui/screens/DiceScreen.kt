@@ -1,9 +1,18 @@
 package com.alea.trng.ui.screens
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,15 +29,19 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.BookmarkAdd
+import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Remove
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -42,6 +55,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -49,7 +63,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
 import com.alea.trng.core.DiceEngine
 import com.alea.trng.core.DiceRollResult
 import com.alea.trng.core.DiceSpec
@@ -85,12 +101,14 @@ fun DiceScreen(
     presets: List<SavedPreset>,
     initialPreset: SavedPreset?,
     onSavePreset: (SavedPreset) -> Unit,
+    onDeletePreset: (String) -> Unit,
     onRecordHistory: (ToolKind, String, String) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val engine = remember(trng) { DiceEngine(trng) }
     val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
 
     val counts = remember {
         mutableStateMapOf<DieType, Int>().apply {
@@ -99,11 +117,15 @@ fun DiceScreen(
         }
     }
     var modifierVal by remember { mutableIntStateOf(0) }
+    var activePresetId by remember { mutableStateOf<String?>(initialPreset?.id) }
     var lastResult by remember { mutableStateOf<DiceRollResult?>(null) }
+    var rollSeq by remember { mutableIntStateOf(0) }
     var isRolling by remember { mutableStateOf(false) }
     var showSaveDialog by remember { mutableStateOf(false) }
+    var showDeleteConfirm by remember { mutableStateOf(false) }
 
     val tumbleAnim = remember { Animatable(0f) }
+    val settleScale = remember { Animatable(1f) }
 
     fun loadPreset(preset: SavedPreset) {
         DieType.entries.forEach { counts[it] = 0 }
@@ -122,6 +144,7 @@ fun DiceScreen(
         }
         if (counts.values.sum() == 0) counts[DieType.D6] = 1
         modifierVal = mod
+        activePresetId = preset.id
     }
 
     LaunchedEffect(initialPreset?.id) {
@@ -145,11 +168,27 @@ fun DiceScreen(
         scope.launch {
             isRolling = true
             haptics.snap()
-            tumbleAnim.snapTo(0f)
-            tumbleAnim.animateTo(1f, tween(480, easing = FastOutSlowInEasing))
+
+            launch {
+                tumbleAnim.snapTo(0f)
+                tumbleAnim.animateTo(1f, tween(480, easing = FastOutSlowInEasing))
+            }
+
+            // Cycle preview faces every ~65ms while dice hop & tumble
+            repeat(7) {
+                lastResult = engine.roll(specs, modifierVal)
+                delay(65)
+            }
+
             val res = engine.roll(specs, modifierVal)
             lastResult = res
+            rollSeq++
             haptics.thud()
+            settleScale.snapTo(1.16f)
+            settleScale.animateTo(
+                1f,
+                animationSpec = spring(dampingRatio = 0.5f, stiffness = Spring.StiffnessMedium)
+            )
             val breakdown = res.rolls.joinToString(", ") { "${it.type.label}:${it.value}" }
             onRecordHistory(
                 ToolKind.DICE,
@@ -166,6 +205,15 @@ fun DiceScreen(
             subtitle = "Усі грані d4–d100 • без зміщення модуля",
             onBack = onBack,
             actions = {
+                if (activePresetId != null && dicePresets.any { it.id == activePresetId }) {
+                    IconButton(onClick = { showDeleteConfirm = true }) {
+                        Icon(
+                            imageVector = Icons.Outlined.DeleteOutline,
+                            contentDescription = "Видалити пресет",
+                            tint = CrimsonSuit
+                        )
+                    }
+                }
                 IconButton(onClick = { showSaveDialog = true }) {
                     Icon(
                         imageVector = Icons.Outlined.BookmarkAdd,
@@ -183,18 +231,44 @@ fun DiceScreen(
                 .padding(horizontal = 16.dp, vertical = 6.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            if (dicePresets.isNotEmpty()) {
-                LazyRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    contentPadding = PaddingValues(vertical = 2.dp)
-                ) {
-                    items(dicePresets, key = { it.id }) { preset ->
-                        TactileChip(
-                            text = preset.name,
-                            selected = false,
-                            onClick = { loadPreset(preset) }
-                        )
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                contentPadding = PaddingValues(vertical = 2.dp)
+            ) {
+                item {
+                    Surface(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable { showSaveDialog = true },
+                        shape = RoundedCornerShape(12.dp),
+                        color = TableFeltElevated,
+                        border = BorderStroke(1.dp, BrassGold)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Add,
+                                contentDescription = null,
+                                tint = BrassBright,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = "Зберегти набір",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = BrassBright
+                            )
+                        }
                     }
+                }
+                items(dicePresets, key = { it.id }) { preset ->
+                    TactileChip(
+                        text = preset.name,
+                        selected = activePresetId == preset.id,
+                        onClick = { loadPreset(preset) }
+                    )
                 }
             }
 
@@ -220,16 +294,28 @@ fun DiceScreen(
                             color = IvoryMuted
                         )
                     } else {
-                        Text(
-                            text = res.total.toString(),
-                            style = MaterialTheme.typography.displayLarge,
-                            color = BrassBright
-                        )
+                        AnimatedContent(
+                            targetState = if (isRolling) "…" else res.total.toString(),
+                            transitionSpec = {
+                                (fadeIn(tween(160)) + scaleIn(initialScale = 0.86f, animationSpec = tween(160)))
+                                    .togetherWith(fadeOut(tween(110)))
+                            },
+                            label = "diceTotal"
+                        ) { textTotal ->
+                            Text(
+                                text = textTotal,
+                                style = MaterialTheme.typography.displayLarge,
+                                color = if (isRolling) IvoryMuted else BrassBright
+                            )
+                        }
                         Text(
                             text = res.formulaText(),
                             style = MaterialTheme.typography.labelMedium,
                             color = IvoryMuted
                         )
+                        val hopPx = if (isRolling) {
+                            -sin(tumbleAnim.value * Math.PI).toFloat() * with(density) { 16.dp.toPx() }
+                        } else 0f
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -242,7 +328,12 @@ fun DiceScreen(
                                     roll = dieRoll,
                                     modifier = Modifier
                                         .size(64.dp)
-                                        .graphicsLayer { rotationZ = rot }
+                                        .graphicsLayer {
+                                            rotationZ = rot
+                                            translationY = hopPx
+                                            scaleX = settleScale.value
+                                            scaleY = settleScale.value
+                                        }
                                 )
                             }
                         }
@@ -383,14 +474,14 @@ fun DiceScreen(
                             if (c > 0) tokens.add("${t.name}:$c")
                         }
                         tokens.add("MOD:$modifierVal")
-                        onSavePreset(
-                            SavedPreset(
-                                id = "dice_${System.currentTimeMillis()}",
-                                category = PresetCategory.DICE,
-                                name = name.trim().ifEmpty { "Мій набір" },
-                                items = tokens
-                            )
+                        val newPreset = SavedPreset(
+                            id = "dice_${System.currentTimeMillis()}",
+                            category = PresetCategory.DICE,
+                            name = name.trim().ifEmpty { "Мій набір" },
+                            items = tokens
                         )
+                        onSavePreset(newPreset)
+                        activePresetId = newPreset.id
                         showSaveDialog = false
                     }
                 ) {
@@ -400,6 +491,32 @@ fun DiceScreen(
             dismissButton = {
                 TextButton(onClick = { showSaveDialog = false }) {
                     Text("Скасувати", color = IvoryMuted)
+                }
+            }
+        )
+    }
+
+    if (showDeleteConfirm) {
+        val currentName = dicePresets.firstOrNull { it.id == activePresetId }?.name ?: "Набір"
+        AlertDialog(
+            onDismissRequest = { showDeleteConfirm = false },
+            containerColor = TableFeltSurface,
+            title = { Text("Видалити пресет?", color = IvoryInk) },
+            text = { Text("Пресет «$currentName» буде видалено.", color = IvoryMuted) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        activePresetId?.let { onDeletePreset(it) }
+                        activePresetId = null
+                        showDeleteConfirm = false
+                    }
+                ) {
+                    Text("Видалити", color = CrimsonSuit)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteConfirm = false }) {
+                    Text("Скасувати", color = BrassGold)
                 }
             }
         )

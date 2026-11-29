@@ -1,7 +1,14 @@
 package com.alea.trng.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -53,7 +60,6 @@ import com.alea.trng.ui.screens.WheelScreen
 import com.alea.trng.ui.theme.BrassGold
 import com.alea.trng.ui.theme.IvoryMuted
 import com.alea.trng.ui.theme.TableFeltBorder
-import com.alea.trng.ui.theme.TableFeltDeep
 import com.alea.trng.ui.theme.TableFeltElevated
 import com.alea.trng.ui.theme.TableFeltSurface
 
@@ -103,7 +109,7 @@ fun AleaApp(
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
             bottomBar = {
                 if (activeTool == null) {
-                    androidx.compose.foundation.layout.Column {
+                    Column {
                         HorizontalDivider(thickness = 1.dp, color = TableFeltBorder)
                         NavigationBar(
                             containerColor = TableFeltSurface,
@@ -146,112 +152,130 @@ fun AleaApp(
                     .fillMaxSize()
                     .padding(innerPadding)
             ) {
-                val tool = activeTool
-                if (tool != null) {
-                    val onBack = {
-                        activeTool = null
-                        activePreset = null
-                    }
-                    when (tool) {
-                        ToolKind.COIN -> CoinScreen(
-                            trng = trng,
-                            haptics = haptics,
-                            onRecordHistory = recordHistory,
-                            onBack = onBack
-                        )
-                        ToolKind.DICE -> DiceScreen(
-                            trng = trng,
-                            haptics = haptics,
-                            presets = presets,
-                            initialPreset = activePreset,
-                            onSavePreset = { storage.savePreset(it) },
-                            onRecordHistory = recordHistory,
-                            onBack = onBack
-                        )
-                        ToolKind.WHEEL -> WheelScreen(
-                            trng = trng,
-                            haptics = haptics,
-                            presets = presets,
-                            initialPreset = activePreset,
-                            onSavePreset = { storage.savePreset(it) },
-                            onRecordHistory = recordHistory,
-                            onBack = onBack
-                        )
-                        ToolKind.CARDS -> CardsScreen(
-                            trng = trng,
-                            haptics = haptics,
-                            onRecordHistory = recordHistory,
-                            onBack = onBack
-                        )
-                        ToolKind.NUMBERS -> NumbersScreen(
-                            trng = trng,
-                            haptics = haptics,
-                            onRecordHistory = recordHistory,
-                            onBack = onBack
-                        )
-                        ToolKind.DECISION -> DecisionScreen(
-                            trng = trng,
-                            haptics = haptics,
-                            presets = presets,
-                            onRecordHistory = recordHistory,
-                            onBack = onBack
-                        )
-                        ToolKind.TEAMS -> TeamsScreen(
-                            trng = trng,
-                            haptics = haptics,
-                            presets = presets,
-                            initialPreset = activePreset,
-                            onRecordHistory = recordHistory,
-                            onBack = onBack
-                        )
-                        ToolKind.CRYPTO -> CryptoScreen(
-                            trng = trng,
-                            haptics = haptics,
-                            onRecordHistory = recordHistory,
-                            onBack = onBack
-                        )
-                    }
-                } else {
-                    when (currentTab) {
-                        MainTab.TABLE -> TableHubScreen(
-                            telemetry = telemetry,
-                            hardwareStatus = hwStatus,
-                            sourceLabel = trng.activeSourceLabel(),
-                            hapticsEnabled = hapticsEnabled,
-                            onToggleHaptics = { storage.setHapticsEnabled(!hapticsEnabled) },
-                            onOpenLab = { currentTab = MainTab.LAB },
-                            onSelectTool = { chosen ->
-                                activePreset = null
-                                activeTool = chosen
-                            }
-                        )
-                        MainTab.PRESETS -> PresetsScreen(
-                            presets = presets,
-                            onOpenPreset = { preset ->
-                                activePreset = preset
-                                activeTool = when (preset.category) {
-                                    PresetCategory.WHEEL -> ToolKind.WHEEL
-                                    PresetCategory.DICE -> ToolKind.DICE
-                                    PresetCategory.LIST -> ToolKind.TEAMS
+                val navKey: Any = activeTool ?: currentTab
+                AnimatedContent(
+                    targetState = navKey,
+                    transitionSpec = {
+                        (fadeIn(tween(220)) + scaleIn(initialScale = 0.98f, animationSpec = tween(220)))
+                            .togetherWith(fadeOut(tween(160)))
+                    },
+                    label = "rootNav"
+                ) { target ->
+                    if (target is ToolKind) {
+                        val onBack = {
+                            activeTool = null
+                            activePreset = null
+                        }
+                        when (target) {
+                            ToolKind.COIN -> CoinScreen(
+                                trng = trng,
+                                haptics = haptics,
+                                onRecordHistory = recordHistory,
+                                onBack = onBack
+                            )
+                            ToolKind.DICE -> DiceScreen(
+                                trng = trng,
+                                haptics = haptics,
+                                presets = presets,
+                                initialPreset = activePreset,
+                                onSavePreset = { storage.savePreset(it) },
+                                onDeletePreset = { storage.deletePreset(it) },
+                                onRecordHistory = recordHistory,
+                                onBack = onBack
+                            )
+                            ToolKind.WHEEL -> WheelScreen(
+                                trng = trng,
+                                haptics = haptics,
+                                presets = presets,
+                                initialPreset = activePreset,
+                                onSavePreset = { storage.savePreset(it) },
+                                onDeletePreset = { storage.deletePreset(it) },
+                                onRecordHistory = recordHistory,
+                                onBack = onBack
+                            )
+                            ToolKind.CARDS -> CardsScreen(
+                                trng = trng,
+                                haptics = haptics,
+                                onRecordHistory = recordHistory,
+                                onBack = onBack
+                            )
+                            ToolKind.NUMBERS -> NumbersScreen(
+                                trng = trng,
+                                haptics = haptics,
+                                onRecordHistory = recordHistory,
+                                onBack = onBack
+                            )
+                            ToolKind.DECISION -> DecisionScreen(
+                                trng = trng,
+                                haptics = haptics,
+                                presets = presets,
+                                onRecordHistory = recordHistory,
+                                onBack = onBack
+                            )
+                            ToolKind.TEAMS -> TeamsScreen(
+                                trng = trng,
+                                haptics = haptics,
+                                presets = presets,
+                                initialPreset = activePreset,
+                                onSavePreset = { storage.savePreset(it) },
+                                onDeletePreset = { storage.deletePreset(it) },
+                                onRecordHistory = recordHistory,
+                                onBack = onBack
+                            )
+                            ToolKind.CRYPTO -> CryptoScreen(
+                                trng = trng,
+                                haptics = haptics,
+                                onRecordHistory = recordHistory,
+                                onBack = onBack
+                            )
+                        }
+                    } else {
+                        when (target as MainTab) {
+                            MainTab.TABLE -> TableHubScreen(
+                                telemetry = telemetry,
+                                hardwareStatus = hwStatus,
+                                sourceLabel = trng.activeSourceLabel(),
+                                hapticsEnabled = hapticsEnabled,
+                                onToggleHaptics = { storage.setHapticsEnabled(!hapticsEnabled) },
+                                onOpenLab = { currentTab = MainTab.LAB },
+                                onSelectTool = { chosen ->
+                                    activePreset = null
+                                    activeTool = chosen
                                 }
-                            },
-                            onSavePreset = { storage.savePreset(it) },
-                            onDeletePreset = { storage.deletePreset(it) }
-                        )
-                        MainTab.LAB -> EntropyLabScreen(
-                            trngEngine = trng,
-                            config = config,
-                            telemetry = telemetry,
-                            hardwareStatus = hwStatus,
-                            onUpdateConfig = { nextCfg ->
-                                storage.saveEntropyConfig(nextCfg)
-                                hardwareManager.applyConfig(nextCfg)
-                            }
-                        )
-                        MainTab.HISTORY -> HistoryScreen(
-                            history = history,
-                            onClearHistory = { storage.clearHistory() }
-                        )
+                            )
+                            MainTab.PRESETS -> PresetsScreen(
+                                presets = presets,
+                                onOpenPreset = { preset ->
+                                    activePreset = preset
+                                    activeTool = when (preset.category) {
+                                        PresetCategory.WHEEL -> ToolKind.WHEEL
+                                        PresetCategory.DICE -> ToolKind.DICE
+                                        PresetCategory.LIST -> ToolKind.TEAMS
+                                    }
+                                },
+                                onSavePreset = { storage.savePreset(it) },
+                                onDeletePreset = { storage.deletePreset(it) }
+                            )
+                            MainTab.LAB -> EntropyLabScreen(
+                                trngEngine = trng,
+                                config = config,
+                                telemetry = telemetry,
+                                hardwareStatus = hwStatus,
+                                onUpdateConfig = { nextCfg ->
+                                    storage.saveEntropyConfig(nextCfg)
+                                    hardwareManager.applyConfig(nextCfg)
+                                }
+                            )
+                            MainTab.HISTORY -> HistoryScreen(
+                                history = history,
+                                onClearHistory = { storage.clearHistory() },
+                                onDeleteEntry = { storage.deleteHistoryEntry(it) },
+                                onOpenTool = { tool ->
+                                    activePreset = null
+                                    activeTool = tool
+                                }
+                            )
+                        }
                     }
                 }
             }

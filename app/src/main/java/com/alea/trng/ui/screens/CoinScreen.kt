@@ -1,8 +1,13 @@
 package com.alea.trng.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.scaleIn
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -21,16 +26,22 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.RestartAlt
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -134,7 +145,26 @@ fun CoinScreen(
         ToolTopBar(
             title = "Монетка",
             subtitle = "Фізичний TRNG • ${trng.activeSourceLabel()}",
-            onBack = onBack
+            onBack = onBack,
+            actions = {
+                if (totalHeads + totalTails > 0) {
+                    IconButton(
+                        onClick = {
+                            totalHeads = 0
+                            totalTails = 0
+                            seriesResults = emptyList()
+                            hasFlipped = false
+                            haptics.tick()
+                        }
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.RestartAlt,
+                            contentDescription = "Скинути лічильник",
+                            tint = BrassGold
+                        )
+                    }
+                }
+            }
         )
 
         Column(
@@ -251,26 +281,42 @@ fun CoinScreen(
             )
 
             if (seriesResults.size > 1 && !isFlipping) {
+                var visibleCount by remember(seriesResults) { mutableIntStateOf(0) }
+                LaunchedEffect(seriesResults) {
+                    visibleCount = 0
+                    for (i in 1..seriesResults.size) {
+                        visibleCount = i
+                        delay(50)
+                    }
+                }
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    seriesResults.forEach { heads ->
-                        Surface(
-                            shape = CircleShape,
-                            color = if (heads) BrassGold else TableFeltDeep,
-                            border = androidx.compose.foundation.BorderStroke(
-                                1.dp,
-                                if (heads) BrassBright else TableFeltBorder
-                            ),
-                            modifier = Modifier.size(36.dp)
+                    seriesResults.forEachIndexed { idx, heads ->
+                        AnimatedVisibility(
+                            visible = idx < visibleCount,
+                            enter = fadeIn(tween(150)) + scaleIn(
+                                initialScale = 0.5f,
+                                animationSpec = spring(dampingRatio = 0.55f, stiffness = Spring.StiffnessMedium)
+                            )
                         ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Text(
-                                    text = if (heads) "О" else "Р",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = if (heads) TableFeltDeep else IvoryInk
-                                )
+                            Surface(
+                                shape = CircleShape,
+                                color = if (heads) BrassGold else TableFeltDeep,
+                                border = androidx.compose.foundation.BorderStroke(
+                                    1.dp,
+                                    if (heads) BrassBright else TableFeltBorder
+                                ),
+                                modifier = Modifier.size(36.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text(
+                                        text = if (heads) "О" else "Р",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = if (heads) TableFeltDeep else IvoryInk
+                                    )
+                                }
                             }
                         }
                     }

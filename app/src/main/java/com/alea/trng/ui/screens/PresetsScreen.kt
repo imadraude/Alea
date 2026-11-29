@@ -14,6 +14,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
@@ -52,6 +53,8 @@ fun PresetsScreen(
 ) {
     var selectedCategory by remember { mutableStateOf(PresetCategory.WHEEL) }
     var showCreateDialog by remember { mutableStateOf(false) }
+    var editingPreset by remember { mutableStateOf<SavedPreset?>(null) }
+    var pendingDelete by remember { mutableStateOf<SavedPreset?>(null) }
 
     val filtered = remember(presets, selectedCategory) {
         presets.filter { it.category == selectedCategory }
@@ -118,7 +121,9 @@ fun PresetsScreen(
                 items(filtered, key = { it.id }) { preset ->
                     FeltCard(
                         onClick = { onOpenPreset(preset) },
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .animateItem()
                     ) {
                         Row(
                             modifier = Modifier
@@ -150,7 +155,14 @@ fun PresetsScreen(
                                     tint = BrassGold
                                 )
                             }
-                            IconButton(onClick = { onDeletePreset(preset.id) }) {
+                            IconButton(onClick = { editingPreset = preset }) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Edit,
+                                    contentDescription = "Редагувати",
+                                    tint = IvoryInk
+                                )
+                            }
+                            IconButton(onClick = { pendingDelete = preset }) {
                                 Icon(
                                     imageVector = Icons.Outlined.DeleteOutline,
                                     contentDescription = "Видалити",
@@ -164,14 +176,45 @@ fun PresetsScreen(
         }
     }
 
-    if (showCreateDialog) {
-        CreatePresetDialog(
-            initialCategory = selectedCategory,
-            onDismiss = { showCreateDialog = false },
+    if (showCreateDialog || editingPreset != null) {
+        val target = editingPreset
+        PresetEditorDialog(
+            initialPreset = target,
+            initialCategory = target?.category ?: selectedCategory,
+            onDismiss = {
+                showCreateDialog = false
+                editingPreset = null
+            },
             onSave = { preset ->
                 onSavePreset(preset)
                 selectedCategory = preset.category
                 showCreateDialog = false
+                editingPreset = null
+            }
+        )
+    }
+
+    val toDelete = pendingDelete
+    if (toDelete != null) {
+        AlertDialog(
+            onDismissRequest = { pendingDelete = null },
+            containerColor = TableFeltSurface,
+            title = { Text("Видалити пресет?", color = IvoryInk) },
+            text = { Text("Пресет «${toDelete.name}» буде видалено.", color = IvoryMuted) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        onDeletePreset(toDelete.id)
+                        pendingDelete = null
+                    }
+                ) {
+                    Text("Видалити", color = CrimsonSuit)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDelete = null }) {
+                    Text("Скасувати", color = BrassGold)
+                }
             }
         )
     }
@@ -200,16 +243,25 @@ private fun formatPresetSummary(preset: SavedPreset): String {
 }
 
 @Composable
-private fun CreatePresetDialog(
+private fun PresetEditorDialog(
+    initialPreset: SavedPreset?,
     initialCategory: PresetCategory,
     onDismiss: () -> Unit,
     onSave: (SavedPreset) -> Unit
 ) {
+    val isEditing = initialPreset != null
     var category by remember { mutableStateOf(initialCategory) }
-    var name by remember { mutableStateOf("") }
+    var name by remember { mutableStateOf(initialPreset?.name.orEmpty()) }
     var rawItems by remember {
         mutableStateOf(
-            if (initialCategory == PresetCategory.DICE) "2d6 + 1d20" else "Варіант 1\nВаріант 2\nВаріант 3"
+            when {
+                initialPreset != null && initialPreset.category == PresetCategory.DICE ->
+                    formatPresetSummary(initialPreset)
+                initialPreset != null ->
+                    initialPreset.items.joinToString("\n")
+                initialCategory == PresetCategory.DICE -> "2d6 + 1d20"
+                else -> "Варіант 1\nВаріант 2\nВаріант 3"
+            }
         )
     }
 
@@ -218,27 +270,29 @@ private fun CreatePresetDialog(
         containerColor = TableFeltSurface,
         title = {
             Text(
-                text = "Новий пресет",
+                text = if (isEditing) "Редагувати пресет" else "Новий пресет",
                 style = MaterialTheme.typography.headlineMedium,
                 color = IvoryInk
             )
         },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    PresetCategory.entries.forEach { cat ->
-                        TactileChip(
-                            text = cat.titleUk,
-                            selected = category == cat,
-                            onClick = {
-                                category = cat
-                                rawItems = if (cat == PresetCategory.DICE) {
-                                    "2d6 + 1d20"
-                                } else {
-                                    "Варіант 1\nВаріант 2\nВаріант 3"
+                if (!isEditing) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        PresetCategory.entries.forEach { cat ->
+                            TactileChip(
+                                text = cat.titleUk,
+                                selected = category == cat,
+                                onClick = {
+                                    category = cat
+                                    rawItems = if (cat == PresetCategory.DICE) {
+                                        "2d6 + 1d20"
+                                    } else {
+                                        "Варіант 1\nВаріант 2\nВаріант 3"
+                                    }
                                 }
-                            }
-                        )
+                            )
+                        }
                     }
                 }
                 OutlinedTextField(
@@ -275,7 +329,7 @@ private fun CreatePresetDialog(
                     if (items.isNotEmpty()) {
                         onSave(
                             SavedPreset(
-                                id = "custom_${System.currentTimeMillis()}",
+                                id = initialPreset?.id ?: "custom_${System.currentTimeMillis()}",
                                 category = category,
                                 name = cleanName,
                                 items = items

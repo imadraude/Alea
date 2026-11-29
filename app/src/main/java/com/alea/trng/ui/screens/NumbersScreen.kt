@@ -1,5 +1,10 @@
 package com.alea.trng.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -15,6 +20,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -27,13 +33,16 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.input.KeyboardType
@@ -48,11 +57,14 @@ import com.alea.trng.ui.components.ToolTopBar
 import com.alea.trng.ui.theme.BrassBright
 import com.alea.trng.ui.theme.BrassGold
 import com.alea.trng.ui.theme.CrimsonSuit
+import com.alea.trng.ui.theme.EmeraldPulse
 import com.alea.trng.ui.theme.IvoryInk
 import com.alea.trng.ui.theme.IvoryMuted
 import com.alea.trng.ui.theme.TableFeltBorder
 import com.alea.trng.ui.theme.TableFeltDeep
 import com.alea.trng.ui.theme.TableFeltElevated
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -65,6 +77,7 @@ fun NumbersScreen(
 ) {
     @Suppress("DEPRECATION")
     val clipboard = LocalClipboardManager.current
+    val scope = rememberCoroutineScope()
 
     var minText by remember { mutableStateOf("1") }
     var maxText by remember { mutableStateOf("100") }
@@ -72,9 +85,21 @@ fun NumbersScreen(
     var uniqueOnly by remember { mutableStateOf(true) }
     var sorted by remember { mutableStateOf(false) }
     var results by remember { mutableStateOf<List<Int>>(emptyList()) }
+    var isGenerating by remember { mutableStateOf(false) }
+    var copiedBanner by remember { mutableStateOf(false) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
 
+    val popScale = remember { Animatable(1f) }
+
+    LaunchedEffect(copiedBanner) {
+        if (copiedBanner) {
+            delay(1200)
+            copiedBanner = false
+        }
+    }
+
     fun generate() {
+        if (isGenerating) return
         val min = minText.trim().toIntOrNull()
         val max = maxText.trim().toIntOrNull()
         if (min == null || max == null) {
@@ -89,20 +114,43 @@ fun NumbersScreen(
             return
         }
         errorMsg = null
-        val raw = if (uniqueOnly) {
-            trng.sampleUnique(low, high, count)
-        } else {
-            List(count) { trng.nextIntRange(low, high) }
+        copiedBanner = false
+
+        scope.launch {
+            isGenerating = true
+            // Rapid slot-machine roll-up across intermediate random samples (~300ms)
+            repeat(6) {
+                val preview = if (uniqueOnly) {
+                    trng.sampleUnique(low, high, count)
+                } else {
+                    List(count) { trng.nextIntRange(low, high) }
+                }
+                results = if (sorted) preview.sorted() else preview
+                haptics.tick()
+                delay(50)
+            }
+
+            val raw = if (uniqueOnly) {
+                trng.sampleUnique(low, high, count)
+            } else {
+                List(count) { trng.nextIntRange(low, high) }
+            }
+            val finalList = if (sorted) raw.sorted() else raw
+            results = finalList
+            haptics.thud()
+            popScale.snapTo(1.12f)
+            popScale.animateTo(
+                1f,
+                animationSpec = spring(dampingRatio = 0.52f, stiffness = Spring.StiffnessMedium)
+            )
+            val textResult = finalList.joinToString(", ")
+            onRecordHistory(
+                ToolKind.NUMBERS,
+                textResult,
+                "Діапазон $low..$high • кількість $count"
+            )
+            isGenerating = false
         }
-        val finalList = if (sorted) raw.sorted() else raw
-        results = finalList
-        haptics.thud()
-        val textResult = finalList.joinToString(", ")
-        onRecordHistory(
-            ToolKind.NUMBERS,
-            textResult,
-            "Діапазон $low..$high • кількість $count"
-        )
     }
 
     Column(modifier = modifier.fillMaxSize()) {
@@ -113,12 +161,16 @@ fun NumbersScreen(
             actions = {
                 if (results.isNotEmpty()) {
                     IconButton(
-                        onClick = { clipboard.setText(AnnotatedString(results.joinToString(", "))) }
+                        onClick = {
+                            clipboard.setText(AnnotatedString(results.joinToString(", ")))
+                            copiedBanner = true
+                            haptics.tick()
+                        }
                     ) {
                         Icon(
-                            imageVector = Icons.Outlined.ContentCopy,
+                            imageVector = if (copiedBanner) Icons.Outlined.Check else Icons.Outlined.ContentCopy,
                             contentDescription = "Копіювати",
-                            tint = BrassGold
+                            tint = if (copiedBanner) EmeraldPulse else BrassGold
                         )
                     }
                 }
@@ -132,7 +184,6 @@ fun NumbersScreen(
                 .padding(horizontal = 16.dp, vertical = 6.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // Quick presets
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -190,24 +241,35 @@ fun NumbersScreen(
                             Text(
                                 text = results.first().toString(),
                                 style = MaterialTheme.typography.displayLarge,
-                                color = BrassBright
+                                color = if (isGenerating) IvoryMuted else BrassBright,
+                                modifier = Modifier.graphicsLayer {
+                                    scaleX = popScale.value
+                                    scaleY = popScale.value
+                                }
                             )
                         }
                         else -> {
                             FlowRow(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.graphicsLayer {
+                                    scaleX = popScale.value
+                                    scaleY = popScale.value
+                                }
                             ) {
                                 results.forEach { n ->
                                     Surface(
                                         shape = RoundedCornerShape(10.dp),
                                         color = TableFeltDeep,
-                                        border = androidx.compose.foundation.BorderStroke(1.dp, BrassGold.copy(alpha = 0.6f))
+                                        border = BorderStroke(
+                                            1.dp,
+                                            if (isGenerating) TableFeltBorder else BrassGold.copy(alpha = 0.6f)
+                                        )
                                     ) {
                                         Text(
                                             text = n.toString(),
                                             style = MaterialTheme.typography.titleMedium,
-                                            color = BrassBright,
+                                            color = if (isGenerating) IvoryMuted else BrassBright,
                                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                                         )
                                     }
@@ -215,10 +277,18 @@ fun NumbersScreen(
                             }
                         }
                     }
+
+                    AnimatedVisibility(visible = copiedBanner) {
+                        Text(
+                            text = "Скопійовано в буфер обміну",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = EmeraldPulse,
+                            modifier = Modifier.padding(top = 8.dp)
+                        )
+                    }
                 }
             }
 
-            // Range and count controls
             FeltCard {
                 Column(
                     modifier = Modifier.padding(14.dp),
@@ -317,6 +387,7 @@ fun NumbersScreen(
             BrassButton(
                 text = if (count == 1) "Згенерувати число" else "Згенерувати ($count)",
                 onClick = ::generate,
+                enabled = !isGenerating,
                 modifier = Modifier.fillMaxWidth()
             )
             Spacer(Modifier.height(4.dp))

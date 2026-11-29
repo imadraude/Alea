@@ -17,9 +17,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import kotlinx.coroutines.delay
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Refresh
@@ -95,6 +98,12 @@ fun EntropyLabScreen(
 
     LaunchedEffect(showRawBitmap) {
         refreshStats()
+        if (showRawBitmap) {
+            while (true) {
+                delay(2000)
+                refreshStats()
+            }
+        }
     }
 
     val micPermLauncher = rememberLauncherForActivityResult(
@@ -164,6 +173,8 @@ fun EntropyLabScreen(
                             "Акселерометр, гіроскоп, магнітометр"
                         },
                         checked = config.useSensors,
+                        isLiveActive = hardwareStatus.sensorsActive,
+                        hasError = false,
                         onCheckedChange = { onUpdateConfig(config.copy(useSensors = it)) }
                     )
                     SourceToggleRow(
@@ -174,6 +185,8 @@ fun EntropyLabScreen(
                             "Використовує молодші біти сирого PCM"
                         },
                         checked = config.useMicrophone,
+                        isLiveActive = hardwareStatus.micActive,
+                        hasError = hardwareStatus.micError != null,
                         onCheckedChange = { want ->
                             if (want) {
                                 val granted = ContextCompat.checkSelfPermission(
@@ -198,6 +211,8 @@ fun EntropyLabScreen(
                             "Дробовий і тепловий шум CMOS-матриці"
                         },
                         checked = config.useCamera,
+                        isLiveActive = hardwareStatus.cameraActive,
+                        hasError = hardwareStatus.cameraError != null,
                         onCheckedChange = { want ->
                             if (want) {
                                 val granted = ContextCompat.checkSelfPermission(
@@ -218,6 +233,8 @@ fun EntropyLabScreen(
                         title = "Апаратний TRNG процесора",
                         subtitle = "Підмішує SecureRandom ядра (можна вимкнути для чистого тесту сенсорів)",
                         checked = config.useHardwareOsRng,
+                        isLiveActive = config.useHardwareOsRng,
+                        hasError = false,
                         onCheckedChange = { onUpdateConfig(config.copy(useHardwareOsRng = it)) }
                     )
                     SourceToggleRow(
@@ -226,6 +243,8 @@ fun EntropyLabScreen(
                             String.format("%.1f%%", telemetry.vonNeumannEfficiency * 100.0)
                         }",
                         checked = config.useVonNeumann,
+                        isLiveActive = config.useVonNeumann,
+                        hasError = false,
                         onCheckedChange = { onUpdateConfig(config.copy(useVonNeumann = it)) }
                     )
                 }
@@ -368,6 +387,8 @@ private fun SourceToggleRow(
     title: String,
     subtitle: String,
     checked: Boolean,
+    isLiveActive: Boolean,
+    hasError: Boolean,
     onCheckedChange: (Boolean) -> Unit
 ) {
     Row(
@@ -376,15 +397,32 @@ private fun SourceToggleRow(
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
         Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleMedium,
-                color = IvoryInk
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(7.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(8.dp)
+                        .clip(CircleShape)
+                        .background(
+                            when {
+                                hasError -> CrimsonSuit
+                                isLiveActive -> EmeraldPulse
+                                else -> IvoryMuted.copy(alpha = 0.45f)
+                            }
+                        )
+                )
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = IvoryInk
+                )
+            }
             Text(
                 text = subtitle,
                 style = MaterialTheme.typography.bodyMedium,
-                color = IvoryMuted
+                color = if (hasError) CrimsonSuit else IvoryMuted
             )
         }
         Switch(
