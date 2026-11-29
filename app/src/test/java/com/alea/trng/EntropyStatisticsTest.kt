@@ -1,0 +1,30 @@
+package com.alea.trng.core
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class EntropyStatisticsTest {
+
+    @Test
+    fun constantZeroBufferFailsEntropyAndMonobit() {
+        val zeros = ByteArray(512)
+        val stats = EntropyStatistics.analyze(zeros)
+        assertEquals(0.0, stats.shannonEntropyBitsPerByte, 1e-6)
+        assertEquals(0.0, stats.onesRatio, 1e-6)
+        assertFalse(stats.monobitPassed)
+        assertFalse(stats.chiSquaredPassed)
+    }
+
+    @Test
+    fun trngOutputPassesStatisticalSuite() {
+        val engine = TrngEngine()
+        val sample = engine.nextBytes(4096)
+        val stats = EntropyStatistics.analyze(sample)
+        assertTrue("Shannon too low: ${stats.shannonEntropyBitsPerByte}", stats.shannonEntropyBitsPerByte > 7.9)
+        assertTrue("Monobit failed: Z=${stats.monobitZScore}", stats.monobitPassed)
+        assertTrue("Chi-squared failed: ${stats.chiSquared}", stats.chiSquaredPassed)
+        assertTrue("Lag-1 autocorr too high: ${stats.lag1Autocorrelation}", kotlin.math.abs(stats.lag1Autocorrelation) < 0.05)
+    }
+}
