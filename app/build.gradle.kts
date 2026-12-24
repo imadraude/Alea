@@ -19,10 +19,26 @@ android {
         versionName = "1.0.0"
     }
 
+    signingConfigs {
+        val ksPath = System.getenv("ALEA_KEYSTORE_PATH")
+        val ksPass = System.getenv("ALEA_KEYSTORE_PASSWORD")
+        val kAlias = System.getenv("ALEA_KEY_ALIAS")
+        val kPass = System.getenv("ALEA_KEY_PASSWORD")
+        if (!ksPath.isNullOrBlank() && !ksPass.isNullOrBlank() && !kAlias.isNullOrBlank() && !kPass.isNullOrBlank()) {
+            create("release") {
+                storeFile = file(ksPath)
+                storePassword = ksPass
+                keyAlias = kAlias
+                keyPassword = kPass
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
+            signingConfig = signingConfigs.findByName("release")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",

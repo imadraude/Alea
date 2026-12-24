@@ -6,3 +6,5 @@ build-artifacts/
 *.iml
 .idea/
 .DS_Store
+*.jks
+*.keystore
