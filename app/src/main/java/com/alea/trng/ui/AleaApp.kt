@@ -223,6 +223,8 @@ fun AleaApp(
                         } else {
                             val enteringTool = targetState is ToolKind
                             val leavingTool = initialState is ToolKind
+                            val tgt = targetState
+                            val init = initialState
                             when {
                                 enteringTool && !leavingTool -> {
                                     (fadeIn(tween(200, delayMillis = 55, easing = AleaMotion.FeltEase)) +
@@ -234,8 +236,8 @@ fun AleaApp(
                                         scaleIn(initialScale = 1.02f, animationSpec = tween(200, delayMillis = 45, easing = AleaMotion.FeltEase)))
                                         .togetherWith(fadeOut(tween(90)) + scaleOut(targetScale = 0.96f, animationSpec = tween(100)))
                                 }
-                                targetState is MainTab && initialState is MainTab -> {
-                                    val forward = targetState.ordinal > initialState.ordinal
+                                tgt is MainTab && init is MainTab -> {
+                                    val forward = tgt.ordinal > init.ordinal
                                     val shift = if (forward) 36 else -36
                                     (fadeIn(tween(180, delayMillis = 50, easing = AleaMotion.FeltEase)) +
                                         slideInHorizontally(tween(210, delayMillis = 40, easing = AleaMotion.FeltEase)) { shift })
