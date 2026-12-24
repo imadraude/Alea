@@ -3,11 +3,12 @@ package com.alea.trng.ui.screens
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -58,6 +59,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
@@ -66,6 +68,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.alea.trng.core.DiceEngine
 import com.alea.trng.core.DiceRollResult
@@ -84,21 +87,25 @@ import com.alea.trng.ui.components.FeltOutlineButton
 import com.alea.trng.ui.components.TactileChip
 import com.alea.trng.ui.components.ToolTopBar
 import com.alea.trng.ui.components.aleaTextFieldColors
-import com.alea.trng.ui.theme.AleaMotion
 import com.alea.trng.ui.theme.BrassBright
 import com.alea.trng.ui.theme.BrassGold
+import com.alea.trng.ui.theme.CharcoalSuit
+import com.alea.trng.ui.theme.CrimsonCard
 import com.alea.trng.ui.theme.CrimsonSuit
+import com.alea.trng.ui.theme.IvoryCard
 import com.alea.trng.ui.theme.IvoryInk
 import com.alea.trng.ui.theme.IvoryMuted
 import com.alea.trng.ui.theme.MonoReadoutMedium
 import com.alea.trng.ui.theme.ShakeToActEffect
-import com.alea.trng.ui.theme.TableFeltBorder
 import com.alea.trng.ui.theme.TableFeltDeep
 import com.alea.trng.ui.theme.TableFeltElevated
 import com.alea.trng.ui.theme.rememberReducedMotion
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.pow
 import kotlin.math.sin
 
 private const val MAX_TOTAL_DICE = 24
@@ -129,13 +136,14 @@ fun DiceScreen(
     }
     var modifierVal by rememberSaveable { mutableIntStateOf(0) }
     var activePresetId by rememberSaveable { mutableStateOf(initialPreset?.id) }
-    var lastResult by remember { mutableStateOf<DiceRollResult?>(null) }
+    var displayedResult by remember { mutableStateOf<DiceRollResult?>(null) }
+    var restingTilts by remember { mutableStateOf<List<Float>>(emptyList()) }
     var isRolling by remember { mutableStateOf(false) }
     var showSaveDialog by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
 
-    val tumbleAnim = remember { Animatable(0f) }
-    val settleScale = remember { Animatable(1f) }
+    // One clean 3D toss progress (0 -> 1); values swap ONLY once at edge-on mid-flip so pips never flicker.
+    val throwProgress = remember { Animatable(1f) }
 
     fun loadPreset(preset: SavedPreset) {
         DieType.entries.forEach { counts[it] = 0 }
@@ -185,29 +193,43 @@ fun DiceScreen(
             isRolling = true
             haptics.snap()
 
-            if (!reducedMotion) {
-                launch {
-                    tumbleAnim.snapTo(0f)
-                    tumbleAnim.animateTo(1f, tween(520, easing = FastOutSlowInEasing))
-                }
-                repeat(6) {
-                    lastResult = engine.roll(specs, modifierVal)
-                    delay(70)
-                }
+            // Roll real TRNG outcome once upfront; reveal only when dice turn edge-on.
+            val finalRes = engine.roll(specs, modifierVal)
+            val newTilts = List(finalRes.rolls.size) {
+                (trng.nextDouble().toFloat() * 2f - 1f) * 8.5f
             }
 
-            val res = engine.roll(specs, modifierVal)
-            lastResult = res
-            haptics.thud()
-            if (!reducedMotion) {
-                settleScale.snapTo(1.16f)
-                settleScale.animateTo(1f, animationSpec = AleaMotion.PopSpring)
+            if (reducedMotion) {
+                displayedResult = finalRes
+                restingTilts = newTilts
+                throwProgress.snapTo(1f)
+            } else {
+                // Keep previous dice visible during launch; swap face at edge-on mid-air
+                if (displayedResult == null) {
+                    displayedResult = finalRes
+                    restingTilts = newTilts
+                }
+                throwProgress.snapTo(0f)
+
+                val totalDur = (600 + minOf(finalRes.rolls.size, 6) * 28).coerceAtMost(780)
+                val swapJob = launch {
+                    delay((totalDur * 0.38f).toLong())
+                    displayedResult = finalRes
+                    restingTilts = newTilts
+                }
+                launch {
+                    delay((totalDur * 0.72f).toLong())
+                    haptics.thud()
+                }
+                throwProgress.animateTo(1f, tween(durationMillis = totalDur, easing = LinearEasing))
+                swapJob.join()
             }
-            val breakdown = res.rolls.joinToString(", ") { "${it.type.label}:${it.value}" }
+
+            val breakdown = finalRes.rolls.joinToString(", ") { "${it.type.label}:${it.value}" }
             onRecordHistory(
                 ToolKind.DICE,
-                "Сума: ${res.total}",
-                "${res.formulaText()} ($breakdown)"
+                "Сума: ${finalRes.total}",
+                "${finalRes.formulaText()} ($breakdown)"
             )
             isRolling = false
         }
@@ -218,7 +240,7 @@ fun DiceScreen(
     Column(modifier = modifier.fillMaxSize()) {
         ToolTopBar(
             title = "Кубики",
-            subtitle = "d4–d100 • струсни телефон, щоб кинути",
+            subtitle = "Кидай d4–d100 кнопкою або тряскою",
             onBack = onBack,
             actions = {
                 if (activePresetId != null && dicePresets.any { it.id == activePresetId }) {
@@ -304,9 +326,9 @@ fun DiceScreen(
                         .fillMaxWidth()
                         .padding(16.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    val res = lastResult
+                    val res = displayedResult
                     if (res == null) {
                         Text(
                             text = buildFormulaPreview(counts, modifierVal),
@@ -314,7 +336,7 @@ fun DiceScreen(
                             color = BrassBright
                         )
                         Text(
-                            text = "Налаштуй грані нижче або струсни телефон",
+                            text = "Обери кубики нижче або струсни телефон",
                             style = MaterialTheme.typography.bodyMedium,
                             color = IvoryMuted
                         )
@@ -322,8 +344,8 @@ fun DiceScreen(
                         AnimatedContent(
                             targetState = if (isRolling) "…" else res.total.toString(),
                             transitionSpec = {
-                                (fadeIn(tween(150)) + scaleIn(initialScale = 0.85f, animationSpec = tween(150)))
-                                    .togetherWith(fadeOut(tween(90)))
+                                (slideInVertically(tween(170)) { it / 2 } + fadeIn(tween(170)))
+                                    .togetherWith(slideOutVertically(tween(100)) { -it / 2 } + fadeOut(tween(100)))
                             },
                             label = "diceTotal"
                         ) { textTotal ->
@@ -334,54 +356,83 @@ fun DiceScreen(
                             )
                         }
 
-                        // Group breakdown (e.g. "2d6: 3+5  •  1d20: 14  •  +3")
-                        val groupedSummary = buildGroupBreakdown(res)
-                        Text(
-                            text = groupedSummary,
-                            style = MonoReadoutMedium,
-                            color = IvoryMuted
-                        )
+                        if (!isRolling) {
+                            Text(
+                                text = buildGroupBreakdown(res),
+                                style = MonoReadoutMedium,
+                                color = IvoryMuted
+                            )
+                        }
+
+                        val baseP = throwProgress.value
+                        val hopHeightPx = with(density) { 46.dp.toPx() }
+                        val bounceHeightPx = with(density) { 11.dp.toPx() }
 
                         FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             res.rolls.forEachIndexed { idx, dieRoll ->
-                                val phase = ((tumbleAnim.value * 1.35f) - idx * 0.06f).coerceIn(0f, 1f)
-                                val hopPx = if (isRolling) {
-                                    -sin(phase * Math.PI).toFloat() * with(density) { 18.dp.toPx() }
-                                } else 0f
-                                val shadowScale = if (isRolling) {
-                                    (1f - sin(phase * Math.PI).toFloat() * 0.35f).coerceIn(0.55f, 1f)
-                                } else 1f
-                                val rot = if (isRolling) {
-                                    (phase * 360f) * if (idx % 2 == 0) 1f else -1f
-                                } else 0f
+                                // Slight stagger so dice feel thrown by hand instead of moving in lockstep
+                                val stagger = (idx * 0.045f).coerceAtMost(0.24f)
+                                val p = if (baseP >= 1f) 1f else ((baseP - stagger) / (1f - stagger)).coerceIn(0f, 1f)
+
+                                val hopPx: Float
+                                val spinZ: Float
+                                val flipScaleX: Float
+                                val showFace: Boolean
+                                val liftNorm: Float
+
+                                val targetTilt = restingTilts.getOrElse(idx) { 0f }
+                                if (p < 0.72f) {
+                                    // Flight parabola + full clean tumble turning edge-on near 0.36
+                                    val u = p / 0.72f
+                                    val h = 4f * u * (1f - u)
+                                    hopPx = -h * hopHeightPx
+                                    liftNorm = h
+                                    val dir = if (idx % 2 == 0) 1f else -1f
+                                    spinZ = dir * (u * 360f) + targetTilt * u
+                                    val flipCos = abs(cos(u * PI).toFloat())
+                                    flipScaleX = flipCos.coerceAtLeast(0.08f)
+                                    showFace = flipCos > 0.22f
+                                } else {
+                                    // Gentle felt bounce and settle into resting tilt
+                                    val b = (p - 0.72f) / 0.28f
+                                    val decay = (1f - b).pow(2)
+                                    hopPx = -abs(sin(b * PI)).toFloat() * decay * bounceHeightPx
+                                    liftNorm = (hopPx / -hopHeightPx).coerceIn(0f, 0.3f)
+                                    spinZ = targetTilt + sin(b * PI * 2.0).toFloat() * decay * 4f
+                                    flipScaleX = 1f
+                                    showFace = true
+                                }
+
+                                val shadowScale = (1f + liftNorm * 0.3f)
+                                val shadowAlpha = (0.42f - liftNorm * 0.25f).coerceIn(0.14f, 0.42f)
 
                                 Column(
                                     horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    verticalArrangement = Arrangement.spacedBy(3.dp)
                                 ) {
                                     DieVisualCard(
                                         roll = dieRoll,
+                                        showFace = showFace,
                                         modifier = Modifier
-                                            .size(64.dp)
+                                            .size(66.dp)
                                             .graphicsLayer {
-                                                rotationZ = rot
                                                 translationY = hopPx
-                                                scaleX = settleScale.value
-                                                scaleY = settleScale.value
+                                                rotationZ = spinZ
+                                                scaleX = flipScaleX * (1f + liftNorm * 0.14f)
+                                                scaleY = 1f + liftNorm * 0.14f
                                             }
                                             .semantics {
                                                 contentDescription = "${dieRoll.type.label}: ${dieRoll.value}"
                                             }
                                     )
-                                    // Contact shadow on felt table
                                     Box(
                                         modifier = Modifier
-                                            .size(width = (36f * shadowScale).dp, height = 4.dp)
+                                            .size(width = (44f * shadowScale).dp, height = 5.dp)
                                             .clip(CircleShape)
-                                            .background(Color.Black.copy(alpha = 0.28f * shadowScale))
+                                            .background(Color.Black.copy(alpha = shadowAlpha))
                                     )
                                 }
                             }
@@ -390,7 +441,7 @@ fun DiceScreen(
                 }
             }
 
-            // Die picker chips (tap to add 1)
+            // Die picker chips
             FeltCard {
                 Column(
                     modifier = Modifier.padding(14.dp),
@@ -434,7 +485,6 @@ fun DiceScreen(
                         }
                     }
 
-                    // Full-size 48dp steppers for active dice types — eliminates accidental + taps
                     AnimatedVisibility(visible = activeSpecs.isNotEmpty()) {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             activeSpecs.forEach { type ->
@@ -462,11 +512,7 @@ fun DiceScreen(
                                             },
                                             modifier = Modifier.size(48.dp)
                                         ) {
-                                            Icon(
-                                                imageVector = Icons.Outlined.Remove,
-                                                contentDescription = "Прибрати ${type.label}",
-                                                tint = IvoryInk
-                                            )
+                                            Icon(Icons.Outlined.Remove, "Прибрати ${type.label}", tint = IvoryInk)
                                         }
                                         Text(
                                             text = c.toString(),
@@ -486,8 +532,8 @@ fun DiceScreen(
                                             modifier = Modifier.size(48.dp)
                                         ) {
                                             Icon(
-                                                imageVector = Icons.Outlined.Add,
-                                                contentDescription = "Додати ${type.label}",
+                                                Icons.Outlined.Add,
+                                                "Додати ${type.label}",
                                                 tint = if (totalDiceCount < MAX_TOTAL_DICE) BrassGold else IvoryMuted.copy(alpha = 0.35f)
                                             )
                                         }
@@ -497,17 +543,12 @@ fun DiceScreen(
                         }
                     }
 
-                    // Modifier stepper
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Text(
-                            text = "Модифікатор",
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = IvoryInk
-                        )
+                        Text("Модифікатор", style = MaterialTheme.typography.bodyLarge, color = IvoryInk)
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -552,7 +593,8 @@ fun DiceScreen(
                         counts[DieType.D6] = 2
                         modifierVal = 0
                         activePresetId = null
-                        lastResult = null
+                        displayedResult = null
+                        restingTilts = emptyList()
                         haptics.tick()
                     }
                 )
@@ -570,12 +612,12 @@ fun DiceScreen(
         var name by remember { mutableStateOf(buildFormulaPreview(counts, modifierVal)) }
         AleaDialog(
             onDismissRequest = { showSaveDialog = false },
-            title = { Text("Зберегти набір кубиків", color = IvoryInk) },
+            title = { Text("Зберегти набір", color = IvoryInk) },
             text = {
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
-                    label = { Text("Назва пресета") },
+                    label = { Text("Назва") },
                     singleLine = true,
                     colors = aleaTextFieldColors(),
                     modifier = Modifier.fillMaxWidth()
@@ -619,7 +661,7 @@ fun DiceScreen(
         AleaDialog(
             onDismissRequest = { showDeleteConfirm = false },
             title = { Text("Видалити пресет?", color = IvoryInk) },
-            text = { Text("Пресет «$currentName» буде видалено.", color = IvoryMuted) },
+            text = { Text("Видалити «$currentName»?", color = IvoryMuted) },
             confirmButton = {
                 TextButton(
                     onClick = {
@@ -656,20 +698,22 @@ private fun buildGroupBreakdown(res: DiceRollResult): String {
     return parts.joinToString(" • ")
 }
 
+/**
+ * Tactile ivory d6 with recessed pips and faceted brass/emerald polyhedra for d4–d100.
+ */
 @Composable
 private fun DieVisualCard(
     roll: DieRoll,
+    showFace: Boolean,
     modifier: Modifier = Modifier
 ) {
-    // Classic crit highlights reserved for d20 and d100 so d6 stays visually calm
     val isCritMax = (roll.type == DieType.D20 || roll.type == DieType.D100) && roll.value == roll.type.sides
     val isCritMin = roll.type == DieType.D20 && roll.value == 1
-    val strokeColor = when {
+    val rimColor = when {
         isCritMax -> BrassBright
         isCritMin -> CrimsonSuit
         else -> BrassGold
     }
-    val facetColor = strokeColor.copy(alpha = 0.24f)
 
     Box(modifier = modifier, contentAlignment = Alignment.Center) {
         Canvas(modifier = Modifier.fillMaxSize()) {
@@ -677,112 +721,141 @@ private fun DieVisualCard(
             val h = size.height
             val cx = w / 2f
             val cy = h / 2f
-            val pad = 4.dp.toPx()
+            val pad = 3.dp.toPx()
 
             when (roll.type) {
                 DieType.D6 -> {
+                    val corner = CornerRadius(13.dp.toPx(), 13.dp.toPx())
+                    // Beveled ivory body with warm bottom-right depth
                     drawRoundRect(
-                        color = TableFeltElevated,
+                        brush = Brush.linearGradient(
+                            colors = listOf(Color(0xFFFAF6EE), IvoryCard, Color(0xFFD9CDB8)),
+                            start = Offset(pad, pad),
+                            end = Offset(w - pad, h - pad)
+                        ),
                         topLeft = Offset(pad, pad),
                         size = Size(w - pad * 2, h - pad * 2),
-                        cornerRadius = CornerRadius(11.dp.toPx(), 11.dp.toPx())
+                        cornerRadius = corner
+                    )
+                    // Subtle concave top dish for physical feel
+                    val dishPad = pad + 4.dp.toPx()
+                    drawRoundRect(
+                        brush = Brush.radialGradient(
+                            colors = listOf(Color(0xFFFFFCF6), Color(0xFFE8DEC9)),
+                            center = Offset(cx - 3.dp.toPx(), cy - 3.dp.toPx()),
+                            radius = w * 0.62f
+                        ),
+                        topLeft = Offset(dishPad, dishPad),
+                        size = Size(w - dishPad * 2, h - dishPad * 2),
+                        cornerRadius = CornerRadius(10.dp.toPx(), 10.dp.toPx())
                     )
                     drawRoundRect(
-                        color = strokeColor,
+                        color = Color(0xFFBBA989),
                         topLeft = Offset(pad, pad),
                         size = Size(w - pad * 2, h - pad * 2),
-                        cornerRadius = CornerRadius(11.dp.toPx(), 11.dp.toPx()),
-                        style = Stroke(width = 1.9.dp.toPx())
+                        cornerRadius = corner,
+                        style = Stroke(width = 1.4.dp.toPx())
                     )
-                    drawD6Pips(roll.value, w, h, strokeColor)
+                    if (showFace) {
+                        val pipColor = if (roll.value == 1) CrimsonCard else CharcoalSuit
+                        drawD6Pips(roll.value, w, h, pipColor)
+                    }
                 }
                 DieType.D4 -> {
                     val top = Offset(cx, pad)
                     val br = Offset(w - pad, h - pad)
                     val bl = Offset(pad, h - pad)
-                    val p = Path().apply {
-                        moveTo(top.x, top.y); lineTo(br.x, br.y); lineTo(bl.x, bl.y); close()
-                    }
-                    drawPath(p, color = TableFeltElevated)
-                    drawLine(facetColor, top, Offset(cx, h - pad), 1.dp.toPx())
-                    drawPath(p, color = strokeColor, style = Stroke(width = 1.9.dp.toPx()))
+                    val leftFace = Path().apply { moveTo(top.x, top.y); lineTo(cx, h - pad); lineTo(bl.x, bl.y); close() }
+                    val rightFace = Path().apply { moveTo(top.x, top.y); lineTo(br.x, br.y); lineTo(cx, h - pad); close() }
+                    val outer = Path().apply { moveTo(top.x, top.y); lineTo(br.x, br.y); lineTo(bl.x, bl.y); close() }
+                    drawPath(leftFace, Color(0xFF234538))
+                    drawPath(rightFace, Color(0xFF152A22))
+                    drawPath(outer, color = rimColor, style = Stroke(width = 1.9.dp.toPx()))
                 }
                 DieType.D8 -> {
                     val top = Offset(cx, pad)
                     val right = Offset(w - pad * 1.4f, cy)
                     val bottom = Offset(cx, h - pad)
                     val left = Offset(pad * 1.4f, cy)
-                    val p = Path().apply {
-                        moveTo(top.x, top.y); lineTo(right.x, right.y); lineTo(bottom.x, bottom.y); lineTo(left.x, left.y); close()
-                    }
-                    drawPath(p, color = TableFeltElevated)
-                    drawLine(facetColor, left, right, 1.dp.toPx())
-                    drawPath(p, color = strokeColor, style = Stroke(width = 1.9.dp.toPx()))
+                    val upper = Path().apply { moveTo(top.x, top.y); lineTo(right.x, right.y); lineTo(left.x, left.y); close() }
+                    val lower = Path().apply { moveTo(left.x, left.y); lineTo(right.x, right.y); lineTo(bottom.x, bottom.y); close() }
+                    val outer = Path().apply { moveTo(top.x, top.y); lineTo(right.x, right.y); lineTo(bottom.x, bottom.y); lineTo(left.x, left.y); close() }
+                    drawPath(upper, Color(0xFF244739))
+                    drawPath(lower, Color(0xFF13261F))
+                    drawLine(rimColor.copy(alpha = 0.3f), top, bottom, 1.dp.toPx())
+                    drawPath(outer, color = rimColor, style = Stroke(width = 1.9.dp.toPx()))
                 }
                 DieType.D10 -> {
                     val top = Offset(cx, pad)
                     val right = Offset(w - pad, h * 0.42f)
                     val bottom = Offset(cx, h - pad)
                     val left = Offset(pad, h * 0.42f)
-                    val p = Path().apply {
-                        moveTo(top.x, top.y); lineTo(right.x, right.y); lineTo(bottom.x, bottom.y); lineTo(left.x, left.y); close()
-                    }
-                    drawPath(p, color = TableFeltElevated)
-                    drawLine(facetColor, top, Offset(cx, h * 0.64f), 1.dp.toPx())
-                    drawLine(facetColor, left, Offset(cx, h * 0.64f), 1.dp.toPx())
-                    drawLine(facetColor, right, Offset(cx, h * 0.64f), 1.dp.toPx())
-                    drawPath(p, color = strokeColor, style = Stroke(width = 1.9.dp.toPx()))
+                    val mid = Offset(cx, h * 0.62f)
+                    val outer = Path().apply { moveTo(top.x, top.y); lineTo(right.x, right.y); lineTo(bottom.x, bottom.y); lineTo(left.x, left.y); close() }
+                    drawPath(Path().apply { moveTo(top.x, top.y); lineTo(mid.x, mid.y); lineTo(left.x, left.y); close() }, Color(0xFF274D3E))
+                    drawPath(Path().apply { moveTo(top.x, top.y); lineTo(right.x, right.y); lineTo(mid.x, mid.y); close() }, Color(0xFF1C382D))
+                    drawPath(Path().apply { moveTo(left.x, left.y); lineTo(mid.x, mid.y); lineTo(bottom.x, bottom.y); close() }, Color(0xFF152B22))
+                    drawPath(Path().apply { moveTo(mid.x, mid.y); lineTo(right.x, right.y); lineTo(bottom.x, bottom.y); close() }, Color(0xFF102019))
+                    drawPath(outer, color = rimColor, style = Stroke(width = 1.9.dp.toPx()))
                 }
                 DieType.D12 -> {
                     val r = (minOf(w, h) / 2f) - pad
                     val outer = polygonPath(cx, cy, r, 5)
                     val inner = polygonPath(cx, cy, r * 0.56f, 5)
-                    drawPath(outer, color = TableFeltElevated)
-                    drawPath(inner, color = facetColor, style = Stroke(width = 1.dp.toPx()))
-                    drawPath(outer, color = strokeColor, style = Stroke(width = 1.9.dp.toPx()))
+                    drawPath(outer, brush = Brush.linearGradient(listOf(Color(0xFF295041), Color(0xFF12231D))))
+                    drawPath(inner, Color(0xFF1A342A))
+                    drawPath(inner, color = rimColor.copy(alpha = 0.38f), style = Stroke(width = 1.1.dp.toPx()))
+                    drawPath(outer, color = rimColor, style = Stroke(width = 1.9.dp.toPx()))
                 }
                 DieType.D20 -> {
                     val r = (minOf(w, h) / 2f) - pad
-                    val outer = Array(6) { i ->
+                    val outerPts = Array(6) { i ->
                         val a = Math.toRadians((i * 60 - 90).toDouble())
                         Offset(cx + (r * cos(a)).toFloat(), cy + (r * sin(a)).toFloat())
                     }
-                    val inner = Array(3) { i ->
+                    val innerPts = Array(3) { i ->
                         val a = Math.toRadians((i * 120 - 90).toDouble())
                         Offset(cx + (r * 0.6f * cos(a)).toFloat(), cy + (r * 0.6f * sin(a)).toFloat())
                     }
                     val outerPath = Path().apply {
-                        moveTo(outer[0].x, outer[0].y)
-                        for (i in 1..5) lineTo(outer[i].x, outer[i].y)
+                        moveTo(outerPts[0].x, outerPts[0].y)
+                        for (i in 1..5) lineTo(outerPts[i].x, outerPts[i].y)
                         close()
                     }
+                    val baseFill = if (isCritMax) Brush.linearGradient(listOf(Color(0xFF5A4925), Color(0xFF292110)))
+                    else if (isCritMin) Brush.linearGradient(listOf(Color(0xFF4E2323), Color(0xFF241111)))
+                    else Brush.linearGradient(listOf(Color(0xFF2B5444), Color(0xFF12241D)))
+                    drawPath(outerPath, brush = baseFill)
                     val innerPath = Path().apply {
-                        moveTo(inner[0].x, inner[0].y)
-                        lineTo(inner[1].x, inner[1].y)
-                        lineTo(inner[2].x, inner[2].y)
+                        moveTo(innerPts[0].x, innerPts[0].y)
+                        lineTo(innerPts[1].x, innerPts[1].y)
+                        lineTo(innerPts[2].x, innerPts[2].y)
                         close()
                     }
-                    drawPath(outerPath, color = if (isCritMax) BrassGold.copy(alpha = 0.22f) else TableFeltElevated)
-                    drawPath(innerPath, color = facetColor, style = Stroke(width = 1.1.dp.toPx()))
-                    drawLine(facetColor, outer[0], inner[0], 1.dp.toPx())
-                    drawLine(facetColor, outer[1], inner[0], 1.dp.toPx())
-                    drawLine(facetColor, outer[5], inner[0], 1.dp.toPx())
-                    drawLine(facetColor, outer[2], inner[1], 1.dp.toPx())
-                    drawLine(facetColor, outer[4], inner[2], 1.dp.toPx())
-                    drawPath(outerPath, color = strokeColor, style = Stroke(width = 2.dp.toPx()))
+                    drawPath(innerPath, Color.White.copy(alpha = 0.05f))
+                    drawPath(innerPath, color = rimColor.copy(alpha = 0.4f), style = Stroke(width = 1.1.dp.toPx()))
+                    val spoke = rimColor.copy(alpha = 0.35f)
+                    drawLine(spoke, outerPts[0], innerPts[0], 1.dp.toPx())
+                    drawLine(spoke, outerPts[1], innerPts[0], 1.dp.toPx())
+                    drawLine(spoke, outerPts[5], innerPts[0], 1.dp.toPx())
+                    drawLine(spoke, outerPts[2], innerPts[1], 1.dp.toPx())
+                    drawLine(spoke, outerPts[4], innerPts[2], 1.dp.toPx())
+                    drawPath(outerPath, color = rimColor, style = Stroke(width = 2.dp.toPx()))
                 }
                 DieType.D100 -> {
                     val r = (minOf(w, h) / 2f) - pad
-                    drawCircle(color = if (isCritMax) BrassGold.copy(alpha = 0.22f) else TableFeltElevated, radius = r, center = Offset(cx, cy))
-                    drawCircle(color = facetColor, radius = r * 0.78f, center = Offset(cx, cy), style = Stroke(width = 1.dp.toPx()))
-                    drawCircle(color = strokeColor, radius = r, center = Offset(cx, cy), style = Stroke(width = 1.9.dp.toPx()))
+                    val fill = if (isCritMax) Brush.radialGradient(listOf(Color(0xFF5B4A26), Color(0xFF221C0E)))
+                    else Brush.radialGradient(listOf(Color(0xFF274D3E), Color(0xFF11211B)))
+                    drawCircle(brush = fill, radius = r, center = Offset(cx, cy))
+                    drawCircle(color = rimColor.copy(alpha = 0.32f), radius = r * 0.78f, center = Offset(cx, cy), style = Stroke(width = 1.dp.toPx()))
+                    drawCircle(color = rimColor, radius = r, center = Offset(cx, cy), style = Stroke(width = 1.9.dp.toPx()))
                 }
             }
         }
-        if (roll.type != DieType.D6) {
+        if (roll.type != DieType.D6 && showFace) {
             Text(
                 text = roll.value.toString(),
-                style = MaterialTheme.typography.titleMedium,
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                 color = when {
                     isCritMax -> BrassBright
                     isCritMin -> CrimsonSuit
@@ -800,13 +873,13 @@ private fun DrawScope.drawD6Pips(
     h: Float,
     color: Color
 ) {
-    val l = w * 0.29f
+    val l = w * 0.30f
     val c = w * 0.50f
-    val r = w * 0.71f
-    val t = h * 0.29f
+    val r = w * 0.70f
+    val t = h * 0.30f
     val m = h * 0.50f
-    val b = h * 0.71f
-    val pipR = 3.2.dp.toPx()
+    val b = h * 0.70f
+    val pipR = if (value == 1) 4.4.dp.toPx() else 3.4.dp.toPx()
     val pts = when (value) {
         1 -> listOf(Offset(c, m))
         2 -> listOf(Offset(l, t), Offset(r, b))
@@ -815,7 +888,11 @@ private fun DrawScope.drawD6Pips(
         5 -> listOf(Offset(l, t), Offset(r, t), Offset(c, m), Offset(l, b), Offset(r, b))
         else -> listOf(Offset(l, t), Offset(r, t), Offset(l, m), Offset(r, m), Offset(l, b), Offset(r, b))
     }
-    pts.forEach { drawCircle(color = color, radius = pipR, center = it) }
+    pts.forEach { pos ->
+        // Subtle lower specular rim mimics a concave drilled pip
+        drawCircle(color = Color.White.copy(alpha = 0.65f), radius = pipR, center = Offset(pos.x + 0.7f, pos.y + 0.9f))
+        drawCircle(color = color, radius = pipR, center = pos)
+    }
 }
 
 private fun polygonPath(cx: Float, cy: Float, r: Float, sides: Int): Path {

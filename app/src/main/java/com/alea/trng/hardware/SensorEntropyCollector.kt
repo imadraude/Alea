@@ -5,6 +5,8 @@ import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import android.os.Handler
+import android.os.HandlerThread
 import com.alea.trng.core.EntropySource
 import com.alea.trng.core.TrngEngine
 import kotlin.math.sqrt
@@ -25,6 +27,9 @@ class SensorEntropyCollector(
     private val waveBatch = FloatArray(4)
     private var waveIdx = 0
 
+    private var handlerThread: HandlerThread? = null
+    private var handler: Handler? = null
+
     @Volatile
     var isRunning: Boolean = false
         private set
@@ -33,6 +38,12 @@ class SensorEntropyCollector(
         if (isRunning) return true
         prevMagBySensor.clear()
         waveIdx = 0
+
+        val thread = HandlerThread("AleaSensors").apply { start() }
+        val h = Handler(thread.looper)
+        handlerThread = thread
+        handler = h
+
         val types = listOf(
             Sensor.TYPE_ACCELEROMETER,
             Sensor.TYPE_GYROSCOPE,
@@ -42,23 +53,33 @@ class SensorEntropyCollector(
         for (type in types) {
             val sensor = sensorManager.getDefaultSensor(type)
             if (sensor != null) {
+                // Route all sensor callbacks off the UI thread at UI rate so animations stay 120Hz smooth.
                 val ok = sensorManager.registerListener(
                     this,
                     sensor,
-                    SensorManager.SENSOR_DELAY_GAME
+                    SensorManager.SENSOR_DELAY_UI,
+                    h
                 )
                 if (ok) registeredAny = true
             }
         }
         isRunning = registeredAny
+        if (!registeredAny) {
+            thread.quitSafely()
+            handlerThread = null
+            handler = null
+        }
         return registeredAny
     }
 
     fun stop() {
-        if (!isRunning) return
+        if (!isRunning && handlerThread == null) return
         sensorManager.unregisterListener(this)
         isRunning = false
         prevMagBySensor.clear()
+        handlerThread?.quitSafely()
+        handlerThread = null
+        handler = null
     }
 
     override fun onSensorChanged(event: SensorEvent) {
@@ -77,9 +98,8 @@ class SensorEntropyCollector(
         appendByte((dt and 0xFFL).toByte())
         appendByte(((dt ushr 8) and 0xFFL).toByte())
 
-        // Maintain independent baseline per sensor type so switching between
-        // accelerometer (~9.8 m/s²), gyroscope (~0 rad/s) and magnetometer (~45 µT)
-        // never creates artificial square-wave jumps on the oscilloscope.
+        // Keep an independent baseline per sensor type so switching between
+        // accelerometer (~9.8), gyroscope (~0) and magnetometer (~45) stays smooth.
         val sensorType = event.sensor.type
         val mag = sqrt(magSq)
         val prev = prevMagBySensor.put(sensorType, mag)

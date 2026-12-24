@@ -434,7 +434,7 @@ fun WheelScreen(
                         label = "wheelWinner"
                     ) { (spinning, _, winner) ->
                         Text(
-                            text = if (spinning) "Колесо обертається…" else (winner ?: "Крутни пальцем або натисни"),
+                            text = if (spinning) "Крутиться…" else (winner ?: "Крутни пальцем або натисни"),
                             style = MaterialTheme.typography.headlineMedium,
                             color = if (winner != null && !spinning) BrassBright else IvoryMuted,
                             maxLines = 2,
@@ -453,9 +453,9 @@ fun WheelScreen(
                 ) {
                     Text(
                         text = if (options.size <= 2) {
-                            "Лишилося 2 сектори — подальше вилучення зупинено"
+                            "Лишилось 2 сектори, більше не прибираю"
                         } else {
-                            "Вилучено ${baseOptions.size - options.size} із ${baseOptions.size}"
+                            "Прибрано ${baseOptions.size - options.size} із ${baseOptions.size}"
                         },
                         style = MaterialTheme.typography.bodyMedium,
                         color = IvoryMuted,
@@ -498,7 +498,7 @@ fun WheelScreen(
                             color = IvoryInk
                         )
                         Text(
-                            text = "Наступний оберт без уже обраного пункту (до 2 секторів)",
+                            text = "Випалі сектори зникають, поки не лишиться 2",
                             style = MaterialTheme.typography.bodyMedium,
                             color = IvoryMuted
                         )
@@ -901,13 +901,19 @@ private fun WheelCanvas(
     modifier: Modifier = Modifier
 ) {
     val density = LocalDensity.current
-    val infinite = rememberInfiniteTransition(label = "winGlow")
-    val winPulse by infinite.animateFloat(
-        initialValue = 0.45f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(700), RepeatMode.Reverse),
-        label = "winPulse"
-    )
+    // Run the glow pulse ONLY when there is an actual winning segment so idle/spinning wheels stay 0-overhead.
+    val winPulse = if (winningIndex >= 0) {
+        val infinite = rememberInfiniteTransition(label = "winGlow")
+        val value by infinite.animateFloat(
+            initialValue = 0.45f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(tween(750), RepeatMode.Reverse),
+            label = "winPulse"
+        )
+        value
+    } else {
+        0f
+    }
 
     val labelPaint = remember {
         Paint().apply {

@@ -178,11 +178,11 @@ fun CryptoScreen(
                     val bits = generators.calculatePasswordEntropyBits(
                         length, useUpper, useLower, useDigits, useSymbols, excludeAmbiguous
                     )
-                    "Пароль згенеровано (не збережено)" to "$length симв. • ~$bits біт ентропії"
+                    "Пароль (не збережено)" to "$length симв. • ~$bits біт"
                 }
-                CryptoTab.HEX -> "Hex-ключ згенеровано (не збережено)" to "$hexBits біт (${hexBits / 8} байт)"
-                CryptoTab.UUID -> "UUID v4 згенеровано" to "RFC 4122"
-                CryptoTab.BASE64 -> "Base64-ключ згенеровано (не збережено)" to "$base64Bytes байт"
+                CryptoTab.HEX -> "Hex-ключ (не збережено)" to "$hexBits біт (${hexBits / 8} байт)"
+                CryptoTab.UUID -> "UUID v4" to "RFC 4122"
+                CryptoTab.BASE64 -> "Base64-ключ (не збережено)" to "$base64Bytes байт"
             }
             onRecordHistory(ToolKind.CRYPTO, label, detail)
         }
@@ -214,7 +214,7 @@ fun CryptoScreen(
     Column(modifier = modifier.fillMaxSize()) {
         ToolTopBar(
             title = "Паролі і ключі",
-            subtitle = "Секрети не зберігаються в історії",
+            subtitle = "Не зберігаються в історії",
             onBack = onBack
         )
 
@@ -363,7 +363,7 @@ fun CryptoScreen(
                                 modifier = Modifier.size(14.dp)
                             )
                             Text(
-                                text = if (copiedBanner) "Скопійовано як чутливі дані" else "Копіюється без пробілів",
+                                text = if (copiedBanner) "Скопійовано (приховано в системі)" else "Копіюється без пробілів",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = if (copiedBanner) EmeraldPulse else IvoryMuted
                             )
@@ -459,7 +459,7 @@ fun CryptoScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 Text(
-                                    text = "Візуальне групування по 4",
+                                    text = "Розділяти по 4 символи",
                                     style = MaterialTheme.typography.bodyLarge,
                                     color = IvoryInk
                                 )
@@ -497,7 +497,7 @@ fun CryptoScreen(
                     FeltCard {
                         Column(modifier = Modifier.padding(14.dp)) {
                             Text(
-                                text = "128-бітний випадковий ідентифікатор зі встановленими бітами версії 4 і варіанта RFC 4122.",
+                                text = "128-бітний ID стандарту UUID v4 (RFC 4122).",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = IvoryMuted
                             )

@@ -162,7 +162,7 @@ fun PresetsScreen(
                             )
                             Spacer(Modifier.height(4.dp))
                             Text(
-                                text = "Натисни «Новий», щоб зберегти власний набір для категорії «${cat.titleUk}».",
+                                text = "Натисни «Новий», щоб додати набір у «${cat.titleUk}».",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = IvoryMuted
                             )
@@ -521,7 +521,7 @@ private fun parseDiceFormulaStrict(input: String): DiceParseResult {
 
     for (m in tokenRegex.findAll(cleaned)) {
         if (m.range.first != cursor) {
-            return DiceParseResult(emptyList(), "", "Некоректний фрагмент біля «${cleaned.substring(cursor, m.range.first)}»")
+            return DiceParseResult(emptyList(), "", "Не зрозумів частину «${cleaned.substring(cursor, m.range.first)}»")
         }
         val sidesStr = m.groups[3]?.value
         if (sidesStr != null) {
@@ -552,7 +552,7 @@ private fun parseDiceFormulaStrict(input: String): DiceParseResult {
         cursor = m.range.last + 1
     }
     if (cursor != cleaned.length) {
-        return DiceParseResult(emptyList(), "", "Нерозпізнаний текст: «${cleaned.substring(cursor)}»")
+        return DiceParseResult(emptyList(), "", "Не зрозумів частину «${cleaned.substring(cursor)}»")
     }
     if (tokens.isEmpty()) {
         return DiceParseResult(emptyList(), "", "Додай хоча б один кубик (напр. 2d6)")

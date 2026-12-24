@@ -2,6 +2,7 @@ package com.alea.trng.ui.screens
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -22,7 +23,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -37,6 +38,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -55,7 +58,9 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.unit.sp
 import com.alea.trng.core.DeckEngine
 import com.alea.trng.core.DeckType
@@ -77,10 +82,14 @@ import com.alea.trng.ui.theme.CrimsonCard
 import com.alea.trng.ui.theme.IvoryCard
 import com.alea.trng.ui.theme.IvoryInk
 import com.alea.trng.ui.theme.IvoryMuted
+import com.alea.trng.ui.theme.TableFeltBorder
 import com.alea.trng.ui.theme.TableFeltDeep
 import com.alea.trng.ui.theme.TableFeltSurface
 import com.alea.trng.ui.theme.rememberReducedMotion
 import kotlinx.coroutines.launch
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.sin
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -105,9 +114,12 @@ fun CardsScreen(
     var dealingCard by remember { mutableStateOf<PlayingCard?>(null) }
     var isAnimating by remember { mutableStateOf(false) }
     var showGridView by rememberSaveable { mutableStateOf(false) }
+    var landingTiltZ by remember { mutableFloatStateOf(0f) }
+    var shownDeckOffset by remember { mutableIntStateOf(0) }
 
     val dealProgress = remember { Animatable(0f) }
     val shuffleProgress = remember { Animatable(0f) }
+    val slotPop = remember { Animatable(1f) }
 
     fun reshuffle(newType: DeckType = deckType) {
         if (isAnimating) return
@@ -117,14 +129,15 @@ fun CardsScreen(
             drawn = emptyList()
             inspectedCard = null
             dealingCard = null
+            shownDeckOffset = 0
 
             if (!reducedMotion) {
                 haptics.tick()
                 shuffleProgress.snapTo(0f)
-                shuffleProgress.animateTo(1f, tween(210, easing = FastOutSlowInEasing))
+                shuffleProgress.animateTo(1f, tween(200, easing = FastOutSlowInEasing))
                 haptics.tick()
                 shuffleProgress.snapTo(0f)
-                shuffleProgress.animateTo(1f, tween(210, easing = FastOutSlowInEasing))
+                shuffleProgress.animateTo(1f, tween(200, easing = FastOutSlowInEasing))
                 shuffleProgress.snapTo(0f)
             }
 
@@ -140,13 +153,16 @@ fun CardsScreen(
             isAnimating = true
             val actual = minOf(count, remaining.size)
             val newlyDrawn = mutableListOf<PlayingCard>()
-            val duration = if (actual == 1) 380 else 190
+            val duration = if (actual == 1) 420 else 250
 
             repeat(actual) {
                 val (pickedList, rest) = engine.draw(remaining, 1)
                 val card = pickedList.firstOrNull() ?: return@repeat
+                // Keep deck visually populated while the last card is still flying
                 remaining = rest
+                shownDeckOffset = 1
                 dealingCard = card
+                landingTiltZ = (trng.nextDouble().toFloat() * 2f - 1f) * 3.5f
                 haptics.snap()
 
                 if (!reducedMotion) {
@@ -156,21 +172,28 @@ fun CardsScreen(
                     dealProgress.snapTo(1f)
                 }
 
-                dealingCard = null
+                // Commit landed card into reveal slot atomically before removing flying overlay
                 drawn = listOf(card) + drawn
                 inspectedCard = card
+                dealingCard = null
+                shownDeckOffset = 0
                 newlyDrawn.add(card)
+
+                if (!reducedMotion && actual == 1) {
+                    slotPop.snapTo(0.95f)
+                    slotPop.animateTo(1f, tween(140, easing = LinearEasing))
+                }
             }
 
             if (newlyDrawn.isNotEmpty()) {
                 if (!showGridView) {
-                    runCatching { trayListState.animateScrollToItem(0) }
+                    runCatching { trayListState.scrollToItem(0) }
                 }
                 val title = newlyDrawn.joinToString(" ") { it.shortTitle }
                 onRecordHistory(
                     ToolKind.CARDS,
                     title,
-                    "Колода ${deckType.labelUk} • залишилось ${remaining.size}"
+                    "${deckType.labelUk}, лишилось ${remaining.size}"
                 )
             }
             isAnimating = false
@@ -178,11 +201,12 @@ fun CardsScreen(
     }
 
     val dealFiveLabel = if (remaining.size in 1..4) "Роздати ${remaining.size}" else "Роздати 5"
+    val visualDeckCount = remaining.size + shownDeckOffset
 
     Column(modifier = modifier.fillMaxSize()) {
         ToolTopBar(
             title = "Колода карт",
-            subtitle = "Фішер-Єйтс на фізичному TRNG",
+            subtitle = "Повна колода, випадкове тасування",
             onBack = onBack
         )
 
@@ -193,7 +217,6 @@ fun CardsScreen(
                 .padding(horizontal = 16.dp, vertical = 6.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // Compact labels that never truncate on narrow screens
             AleaSegmentedBar(
                 options = listOf("36", "52", "54 + ★"),
                 selectedIndex = DeckType.entries.indexOf(deckType),
@@ -206,7 +229,7 @@ fun CardsScreen(
                 }
             )
 
-            // Deck stack + flying animated deal + reveal slot
+            // Deck stack + flying animated deal + reveal slot anchored strictly at Alignment.Top
             FeltCard(brassAccent = true) {
                 BoxWithConstraints(
                     modifier = Modifier
@@ -216,17 +239,18 @@ fun CardsScreen(
                     val cardW = 112.dp
                     val cardH = 162.dp
                     val travelPx = with(density) { (maxWidth - cardW).toPx().coerceAtLeast(0f) }
-                    val splitWave = sin(shuffleProgress.value * Math.PI).toFloat()
-                    val splitShiftPx = with(density) { 28.dp.toPx() } * splitWave
+                    val splitWave = sin(shuffleProgress.value * PI).toFloat()
+                    val splitShiftPx = with(density) { 26.dp.toPx() } * splitWave
                     val splitTilt = 7f * splitWave
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                        verticalAlignment = Alignment.Top
                     ) {
-                        // Left: physical deck stack (empty slot taps to reshuffle)
+                        // Left: deck stack
                         Column(
+                            modifier = Modifier.weight(1f, fill = false),
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
@@ -243,12 +267,10 @@ fun CardsScreen(
                                     ),
                                 contentAlignment = Alignment.Center
                             ) {
-                                if (remaining.isEmpty()) {
-                                    EmptyDeckSlot(
-                                        modifier = Modifier.size(width = cardW, height = cardH)
-                                    )
+                                if (visualDeckCount == 0) {
+                                    EmptyDeckSlot(modifier = Modifier.size(width = cardW, height = cardH))
                                 } else {
-                                    if (remaining.size >= 28) {
+                                    if (visualDeckCount >= 28) {
                                         CardBackView(
                                             modifier = Modifier
                                                 .size(width = cardW, height = cardH)
@@ -259,7 +281,7 @@ fun CardsScreen(
                                                 }
                                         )
                                     }
-                                    if (remaining.size >= 14) {
+                                    if (visualDeckCount >= 14) {
                                         CardBackView(
                                             modifier = Modifier
                                                 .size(width = cardW, height = cardH)
@@ -270,29 +292,35 @@ fun CardsScreen(
                                                 }
                                         )
                                     }
-                                    if (remaining.size >= 2) {
+                                    if (visualDeckCount >= 2) {
                                         CardBackView(
                                             modifier = Modifier
                                                 .size(width = cardW, height = cardH)
                                                 .offset(x = (-2).dp, y = (-2).dp)
                                                 .graphicsLayer {
-                                                    translationX = -splitShiftPx * 0.5f
+                                                    translationX = -splitShiftPx * 0.4f
                                                 }
                                         )
                                     }
-                                    CardBackView(
-                                        modifier = Modifier
-                                            .size(width = cardW, height = cardH)
-                                            .graphicsLayer {
-                                                if (remaining.size == 1) translationX = -splitShiftPx
-                                            }
-                                    )
+                                    if (remaining.isNotEmpty()) {
+                                        CardBackView(
+                                            modifier = Modifier
+                                                .size(width = cardW, height = cardH)
+                                                .graphicsLayer {
+                                                    if (visualDeckCount == 1) translationX = -splitShiftPx
+                                                }
+                                        )
+                                    } else {
+                                        EmptyDeckSlot(modifier = Modifier.size(width = cardW, height = cardH))
+                                    }
                                 }
                             }
                             Text(
                                 text = if (remaining.isNotEmpty()) "У колоді: ${remaining.size}" else "Порожньо",
                                 style = MaterialTheme.typography.labelMedium,
-                                color = if (remaining.isNotEmpty()) IvoryMuted else BrassBright
+                                color = if (remaining.isNotEmpty()) IvoryMuted else BrassBright,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
 
@@ -306,19 +334,27 @@ fun CardsScreen(
                                 PlayingCardView(
                                     card = shown,
                                     isHighlighted = true,
-                                    modifier = Modifier.size(width = cardW, height = cardH)
+                                    modifier = Modifier
+                                        .size(width = cardW, height = cardH)
+                                        .graphicsLayer {
+                                            scaleX = slotPop.value
+                                            scaleY = slotPop.value
+                                            rotationZ = landingTiltZ
+                                        }
                                 )
                                 Text(
                                     text = shown.shortTitle,
                                     style = MaterialTheme.typography.labelMedium,
-                                    color = BrassBright
+                                    color = BrassBright,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             } else {
                                 Surface(
                                     modifier = Modifier.size(width = cardW, height = cardH),
                                     shape = RoundedCornerShape(14.dp),
                                     color = TableFeltDeep,
-                                    border = BorderStroke(1.dp, com.alea.trng.ui.theme.TableFeltBorder)
+                                    border = BorderStroke(1.dp, TableFeltBorder)
                                 ) {
                                     Box(contentAlignment = Alignment.Center) {
                                         Text(
@@ -332,39 +368,40 @@ fun CardsScreen(
                                 Text(
                                     text = "Стіл порожній",
                                     style = MaterialTheme.typography.labelMedium,
-                                    color = IvoryMuted
+                                    color = IvoryMuted,
+                                    maxLines = 1
                                 )
                             }
                         }
                     }
 
-                    // Flying 3D-flipping card overlay during deal
+                    // Flying card overlay aligned to the exact top-left origin of the deck stack
                     val flying = dealingCard
                     if (flying != null) {
                         val p = dealProgress.value
-                        val rotY = 180f * (1f - p)
-                        val liftY = -sin(p * Math.PI).toFloat() * with(density) { 28.dp.toPx() }
-                        val tiltZ = -sin(p * Math.PI).toFloat() * 7f
-                        val scale = 1f + sin(p * Math.PI).toFloat() * 0.08f
+                        val angleRad = PI * (1.0 - p)
+                        val cosVal = cos(angleRad).toFloat()
+                        val absCos = abs(cosVal)
+                        val showingFront = cosVal >= 0f
+                        val liftY = -sin(p * PI).toFloat() * with(density) { 26.dp.toPx() }
+                        val tiltZ = sin(p * PI).toFloat() * -6f + landingTiltZ * p
+                        val scale = 1f + sin(p * PI).toFloat() * 0.12f
+
                         Box(
                             modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .zIndex(3f)
                                 .size(width = cardW, height = cardH)
                                 .graphicsLayer {
                                     translationX = travelPx * p
                                     translationY = liftY
                                     rotationZ = tiltZ
-                                    rotationY = rotY
-                                    scaleX = scale
+                                    scaleX = absCos.coerceAtLeast(0.03f) * scale
                                     scaleY = scale
-                                    cameraDistance = 14f * density.density
                                 }
                         ) {
-                            if (rotY > 90f) {
-                                CardBackView(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .graphicsLayer { rotationY = 180f }
-                                )
+                            if (!showingFront) {
+                                CardBackView(modifier = Modifier.fillMaxSize())
                             } else {
                                 PlayingCardView(
                                     card = flying,
@@ -403,7 +440,6 @@ fun CardsScreen(
                 )
             }
 
-            // Drawn cards tray with Carousel / Grid switch
             if (drawn.isNotEmpty()) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -440,6 +476,7 @@ fun CardsScreen(
                                     .size(width = 72.dp, height = 104.dp)
                                     .clickable {
                                         inspectedCard = card
+                                        landingTiltZ = 0f
                                         haptics.tick()
                                     }
                             )
@@ -451,18 +488,18 @@ fun CardsScreen(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         contentPadding = PaddingValues(vertical = 4.dp)
                     ) {
-                        itemsIndexed(
+                        items(
                             items = drawn,
-                            key = { _, c -> "${c.rank.name}_${c.suit?.name}_${c.isRedJoker}" }
-                        ) { _, card ->
+                            key = { c -> "${c.rank.name}_${c.suit?.name}_${c.isRedJoker}" }
+                        ) { card ->
                             PlayingCardView(
                                 card = card,
                                 isHighlighted = card == inspectedCard,
                                 modifier = Modifier
                                     .size(width = 86.dp, height = 124.dp)
-                                    .animateItem()
                                     .clickable {
                                         inspectedCard = card
+                                        landingTiltZ = 0f
                                         haptics.tick()
                                     }
                             )
@@ -488,7 +525,7 @@ private fun EmptyDeckSlot(modifier: Modifier = Modifier) {
             )
         }
         Text(
-            text = "Тап —\nтасувати",
+            text = "Тасувати",
             style = MaterialTheme.typography.labelLarge,
             color = BrassBright,
             textAlign = TextAlign.Center
@@ -550,7 +587,6 @@ private fun PlayingCardView(
 ) {
     val ink = if (card.isRed) CrimsonCard else CharcoalSuit
     val isJoker = card.rank == Rank.JOKER
-    // Non-color distinction for red vs black joker (WCAG 1.4.1)
     val suitText = when {
         isJoker && card.isRedJoker -> "★♥"
         isJoker -> "✦♠"
@@ -561,16 +597,10 @@ private fun PlayingCardView(
         isJoker -> "B"
         else -> card.rank.label
     }
-    val spokenName = if (isJoker) {
-        card.shortTitle
-    } else {
-        "${card.rank.label} ${card.suit?.nameUk.orEmpty()}"
-    }
+    val spokenName = if (isJoker) card.shortTitle else "${card.rank.label} ${card.suit?.nameUk.orEmpty()}"
 
     Surface(
-        modifier = modifier.clearAndSetSemantics {
-            contentDescription = spokenName
-        },
+        modifier = modifier.clearAndSetSemantics { contentDescription = spokenName },
         shape = RoundedCornerShape(14.dp),
         color = IvoryCard,
         border = BorderStroke(

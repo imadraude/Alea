@@ -2,9 +2,8 @@ package com.alea.trng.ui.screens
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -14,6 +13,8 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -37,6 +38,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.DonutLarge
+import androidx.compose.material.icons.outlined.RestartAlt
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -46,6 +48,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -55,10 +58,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -66,6 +75,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import com.alea.trng.core.DecisionEngine
 import com.alea.trng.core.OracleAnswer
 import com.alea.trng.core.OracleTone
@@ -95,6 +105,9 @@ import com.alea.trng.ui.theme.rememberReducedMotion
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.pow
 import kotlin.math.sin
 
 private enum class DecisionMode(val label: String) {
@@ -116,6 +129,7 @@ fun DecisionScreen(
 ) {
     val engine = remember(trng) { DecisionEngine(trng) }
     val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
     val reducedMotion = rememberReducedMotion()
 
     var modeName by rememberSaveable {
@@ -128,14 +142,23 @@ fun DecisionScreen(
     var yesNoResult by remember { mutableStateOf<Boolean?>(null) }
     var yesCount by rememberSaveable { mutableIntStateOf(0) }
     var noCount by rememberSaveable { mutableIntStateOf(0) }
+    var recentYesNo by remember { mutableStateOf<List<Boolean>>(emptyList()) }
     var isFlippingYesNo by remember { mutableStateOf(false) }
-    val medallionRotY = remember { Animatable(0f) }
+
+    val flipProgress = remember { Animatable(0f) }
+    val settleProgress = remember { Animatable(1f) }
+    val rippleProgress = remember { Animatable(1f) }
+    var spinStart by remember { mutableFloatStateOf(0f) }
+    var spinEnd by remember { mutableFloatStateOf(0f) }
+    var inFlight by remember { mutableStateOf(false) }
+    var currentDeg by remember { mutableFloatStateOf(0f) }
+    var tiltZPeak by remember { mutableFloatStateOf(0f) }
 
     var questionText by rememberSaveable { mutableStateOf("") }
     var oracleAnswer by remember { mutableStateOf<OracleAnswer?>(null) }
     var oracleStep by remember { mutableIntStateOf(0) }
     var isConsultingOracle by remember { mutableStateOf(false) }
-    val rippleProgress = remember { Animatable(0f) }
+    val oracleWave = remember { Animatable(0f) }
 
     var quickAddOption by remember { mutableStateOf("") }
     var customOptionsText by rememberSaveable {
@@ -165,23 +188,45 @@ fun DecisionScreen(
         customOptionsText.lines().map { it.trim() }.filter { it.isNotEmpty() }
     }
 
-    fun flipYesNo() {
+    fun flipYesNo(extraPower: Int = 0) {
         if (isFlippingYesNo) return
         scope.launch {
             isFlippingYesNo = true
             haptics.snap()
             val res = engine.flipYesNo()
-            if (!reducedMotion) {
-                val start = medallionRotY.value
-                medallionRotY.animateTo(
-                    targetValue = start + 720f,
-                    animationSpec = tween(560, easing = FastOutSlowInEasing)
-                )
+            val targetMod = if (res) 0f else 180f
+
+            if (reducedMotion) {
+                currentDeg = targetMod
+                inFlight = false
+                flipProgress.snapTo(0f)
+                settleProgress.snapTo(1f)
+            } else {
+                val startMod = ((currentDeg % 360f) + 360f) % 360f
+                val delta = (targetMod - startMod + 360f) % 360f
+                spinStart = startMod
+                spinEnd = startMod + (5 + extraPower.coerceIn(0, 2)) * 360f + delta
+                tiltZPeak = (trng.nextDouble().toFloat() * 2f - 1f) * 11f
+                inFlight = true
+                settleProgress.snapTo(1f)
+                rippleProgress.snapTo(1f)
+                flipProgress.snapTo(0f)
+                flipProgress.animateTo(1f, tween(700 + extraPower * 90, easing = LinearEasing))
+                currentDeg = targetMod
+                inFlight = false
+                haptics.thud()
+                launch {
+                    rippleProgress.snapTo(0f)
+                    rippleProgress.animateTo(1f, tween(480, easing = LinearEasing))
+                }
+                settleProgress.snapTo(0f)
+                settleProgress.animateTo(1f, tween(340, easing = LinearEasing))
             }
+
             yesNoResult = res
             if (res) yesCount++ else noCount++
-            haptics.thud()
-            onRecordHistory(ToolKind.DECISION, if (res) "Так" else "Ні", "Режим Так / Ні")
+            recentYesNo = (listOf(res) + recentYesNo).take(10)
+            onRecordHistory(ToolKind.DECISION, if (res) "Так" else "Ні", "Так / Ні")
             isFlippingYesNo = false
         }
     }
@@ -197,14 +242,34 @@ fun DecisionScreen(
 
     ShakeToActEffect(
         enabled = mode == DecisionMode.YES_NO && !isFlippingYesNo,
-        onShake = ::flipYesNo
+        onShake = { flipYesNo(1) }
     )
 
     Column(modifier = modifier.fillMaxSize()) {
         ToolTopBar(
             title = "Рішення",
-            subtitle = "Випадковий вибір без упередженості",
-            onBack = onBack
+            subtitle = "Так/Ні, Оракул або твій список",
+            onBack = onBack,
+            actions = {
+                if (mode == DecisionMode.YES_NO && (yesCount + noCount > 0)) {
+                    IconButton(
+                        onClick = {
+                            yesCount = 0
+                            noCount = 0
+                            yesNoResult = null
+                            recentYesNo = emptyList()
+                            haptics.tick()
+                        },
+                        modifier = Modifier.size(48.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.RestartAlt,
+                            contentDescription = "Скинути лічильник",
+                            tint = BrassGold
+                        )
+                    }
+                }
+            }
         )
 
         Column(
@@ -213,7 +278,7 @@ fun DecisionScreen(
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp, vertical = 6.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             AleaSegmentedBar(
                 options = DecisionMode.entries.map { it.label },
@@ -227,119 +292,197 @@ fun DecisionScreen(
             when (mode) {
                 DecisionMode.YES_NO -> {
                     FeltCard(modifier = Modifier.fillMaxWidth()) {
-                        Row(
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = 16.dp, vertical = 10.dp),
-                            horizontalArrangement = Arrangement.SpaceEvenly
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
                         ) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text("Так", style = MaterialTheme.typography.bodyMedium, color = IvoryMuted)
-                                Text(yesCount.toString(), style = MaterialTheme.typography.headlineMedium, color = EmeraldPulse)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceEvenly
+                            ) {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Text("Так", style = MaterialTheme.typography.labelMedium, color = IvoryMuted)
+                                    Text(yesCount.toString(), style = MaterialTheme.typography.headlineMedium, color = EmeraldPulse)
+                                }
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Text("Усього", style = MaterialTheme.typography.labelMedium, color = IvoryMuted)
+                                    Text((yesCount + noCount).toString(), style = MaterialTheme.typography.headlineMedium, color = IvoryInk)
+                                }
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Text("Ні", style = MaterialTheme.typography.labelMedium, color = IvoryMuted)
+                                    Text(noCount.toString(), style = MaterialTheme.typography.headlineMedium, color = CrimsonSuit)
+                                }
                             }
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text("Усього", style = MaterialTheme.typography.bodyMedium, color = IvoryMuted)
-                                Text((yesCount + noCount).toString(), style = MaterialTheme.typography.headlineMedium, color = IvoryInk)
-                            }
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text("Ні", style = MaterialTheme.typography.bodyMedium, color = IvoryMuted)
-                                Text(noCount.toString(), style = MaterialTheme.typography.headlineMedium, color = CrimsonSuit)
+                            if (recentYesNo.isNotEmpty()) {
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    recentYesNo.forEach { v ->
+                                        Box(
+                                            modifier = Modifier
+                                                .size(10.dp)
+                                                .clip(CircleShape)
+                                                .background(if (v) EmeraldPulse else CrimsonSuit)
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
 
-                    Spacer(Modifier.height(4.dp))
-                    val rot = medallionRotY.value
-                    val norm = ((rot % 360f) + 360f) % 360f
-                    val showingFront = norm < 90f || norm > 270f
-                    val spinProgress = (rot % 720f) / 720f
-                    val lift = 1f + sin(spinProgress * PI).toFloat() * 0.14f
-
-                    val targetAccent = when {
-                        isFlippingYesNo -> BrassGold
-                        yesNoResult == true -> EmeraldPulse
-                        yesNoResult == false -> CrimsonSuit
-                        else -> BrassGold
+                    // 3D Medallion Toss Stage
+                    val t = flipProgress.value
+                    val b = settleProgress.value
+                    val decay = (1f - b).pow(2)
+                    val angle = if (inFlight) {
+                        val ease = 1f - (1f - t).toDouble().pow(1.65).toFloat()
+                        spinStart + (spinEnd - spinStart) * ease
+                    } else {
+                        currentDeg + (if (b < 1f) sin(b * PI * 3.0).toFloat() * decay * 22f else 0f)
                     }
-                    val accentColor by animateColorAsState(
-                        targetValue = targetAccent,
-                        animationSpec = tween(260),
-                        label = "yesNoAccent"
-                    )
+                    val heightDp = when {
+                        inFlight -> 4f * t * (1f - t) * 92f
+                        b < 1f -> abs(sin(b * PI * 2.0)).toFloat() * decay * 14f
+                        else -> 0f
+                    }
+                    val hNorm = (heightDp / 96f).coerceIn(0f, 1f)
+                    val tiltZ = when {
+                        inFlight -> sin(t * PI).toFloat() * tiltZPeak
+                        b < 1f -> sin(b * PI * 2.0).toFloat() * decay * 5f
+                        else -> 0f
+                    }
+                    val rad = angle * (PI / 180.0)
+                    val cosT = cos(rad).toFloat()
+                    val sinT = sin(rad).toFloat()
+                    val absCos = abs(cosT)
+                    val showYesFace = when {
+                        yesNoResult == null && !inFlight -> null
+                        else -> cosT >= 0f
+                    }
+                    val accentColor = when (showYesFace) {
+                        true -> EmeraldPulse
+                        false -> CrimsonSuit
+                        null -> BrassGold
+                    }
 
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(292.dp),
+                        contentAlignment = Alignment.BottomCenter
                     ) {
-                        Surface(
+                        val rip = rippleProgress.value
+                        Canvas(
                             modifier = Modifier
-                                .size(204.dp)
+                                .fillMaxWidth()
+                                .height(110.dp)
+                                .align(Alignment.BottomCenter)
+                        ) {
+                            val cx = size.width / 2f
+                            val baseY = size.height - 28.dp.toPx()
+                            val sw = 150.dp.toPx() * (1f + hNorm * 0.3f)
+                            val sh = 24.dp.toPx() * (0.45f + 0.55f * absCos) * (1f + hNorm * 0.45f)
+                            val sa = (0.5f - hNorm * 0.28f).coerceIn(0.14f, 0.5f)
+                            drawOval(
+                                brush = Brush.radialGradient(
+                                    colors = listOf(Color.Black.copy(alpha = sa), Color.Transparent),
+                                    center = Offset(cx, baseY),
+                                    radius = sw * 0.58f
+                                ),
+                                topLeft = Offset(cx - sw / 2f, baseY - sh / 2f),
+                                size = Size(sw, sh)
+                            )
+                            if (rip < 1f) {
+                                val alpha = (1f - rip).pow(1.6f)
+                                val rx = 64.dp.toPx() + rip * 88.dp.toPx()
+                                val ry = 13.dp.toPx() + rip * 20.dp.toPx()
+                                drawOval(
+                                    color = accentColor.copy(alpha = 0.65f * alpha),
+                                    topLeft = Offset(cx - rx, baseY - ry),
+                                    size = Size(rx * 2f, ry * 2f),
+                                    style = Stroke(width = 2.4.dp.toPx() * (1f - rip * 0.45f))
+                                )
+                            }
+                        }
+
+                        val ty = with(density) { -heightDp.dp.toPx() }
+                        val edgeHalf = with(density) { 6.dp.toPx() }
+                        val scalePersp = 1f + hNorm * 0.25f
+
+                        Box(
+                            modifier = Modifier
+                                .padding(bottom = 22.dp)
+                                .size(176.dp)
+                                .zIndex(2f)
                                 .graphicsLayer {
-                                    rotationY = rot
-                                    scaleX = lift
-                                    scaleY = lift
-                                    cameraDistance = 12f * density
+                                    translationY = ty
+                                    scaleX = scalePersp
+                                    scaleY = scalePersp
+                                    rotationZ = tiltZ
                                 }
-                                .clip(CircleShape)
                                 .semantics {
-                                    contentDescription = "Медальйон Так або Ні"
+                                    contentDescription = "Медальйон Так або Ні. Натисни або свайпни вгору."
                                     stateDescription = when {
                                         isFlippingYesNo -> "Обертається"
                                         yesNoResult == true -> "Так"
                                         yesNoResult == false -> "Ні"
-                                        else -> "Не обрано"
+                                        else -> "Не підкидалось"
                                     }
                                 }
                                 .clickable(
                                     enabled = !isFlippingYesNo,
                                     role = Role.Button,
-                                    onClick = ::flipYesNo
-                                ),
-                            shape = CircleShape,
-                            color = TableFeltDeep,
-                            border = BorderStroke(3.dp, accentColor)
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                    onClick = { flipYesNo(0) }
+                                )
+                                .pointerInput(isFlippingYesNo) {
+                                    var dragSum = 0f
+                                    detectVerticalDragGestures(
+                                        onDragStart = { dragSum = 0f },
+                                        onVerticalDrag = { _, d -> dragSum += d },
+                                        onDragEnd = {
+                                            if (!isFlippingYesNo && dragSum < -40f) {
+                                                flipYesNo(((-dragSum) / 150f).toInt().coerceIn(0, 2))
+                                            }
+                                        }
+                                    )
+                                },
+                            contentAlignment = Alignment.Center
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .background(
-                                        Brush.radialGradient(
-                                            listOf(accentColor.copy(alpha = 0.12f), Color.Transparent)
-                                        )
-                                    )
-                                    .graphicsLayer {
-                                        rotationY = if (showingFront) 0f else 180f
-                                    },
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = when {
-                                        isFlippingYesNo -> "•••"
-                                        yesNoResult == true -> "ТАК"
-                                        yesNoResult == false -> "НІ"
-                                        else -> "?"
-                                    },
-                                    style = MaterialTheme.typography.displayLarge,
-                                    color = if (isFlippingYesNo || yesNoResult == null) BrassBright else accentColor
-                                )
-                            }
+                            DecisionMedallion3D(
+                                faceYes = showYesFace,
+                                absCos = absCos,
+                                sinT = sinT,
+                                edgeHalf = edgeHalf,
+                                modifier = Modifier.fillMaxSize()
+                            )
                         }
-
-                        Box(
-                            modifier = Modifier
-                                .size(width = 126.dp, height = 10.dp)
-                                .clip(CircleShape)
-                                .background(
-                                    Brush.radialGradient(
-                                        listOf(Color.Black.copy(alpha = 0.35f), Color.Transparent)
-                                    )
-                                )
-                        )
                     }
 
+                    Text(
+                        text = when {
+                            isFlippingYesNo -> "Підкидаю…"
+                            yesNoResult == true -> "ТАК"
+                            yesNoResult == false -> "НІ"
+                            else -> "Натисни або свайпни вгору"
+                        },
+                        style = MaterialTheme.typography.displaySmall,
+                        color = when {
+                            isFlippingYesNo || yesNoResult == null -> IvoryMuted
+                            yesNoResult == true -> EmeraldPulse
+                            else -> CrimsonSuit
+                        }
+                    )
+
                     BrassButton(
-                        text = "Вирішити Так чи Ні",
+                        text = if (yesNoResult == null) "Підкинути" else "Ще раз",
                         enabled = !isFlippingYesNo,
-                        onClick = ::flipYesNo,
+                        onClick = { flipYesNo(0) },
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
@@ -348,7 +491,7 @@ fun DecisionScreen(
                     OutlinedTextField(
                         value = questionText,
                         onValueChange = { questionText = it },
-                        label = { Text("Твоє питання (необов'язково)") },
+                        label = { Text("Твоє питання (необов’язково)") },
                         singleLine = true,
                         colors = aleaTextFieldColors(),
                         modifier = Modifier.fillMaxWidth()
@@ -364,7 +507,7 @@ fun DecisionScreen(
                         ) {
                             if (isConsultingOracle) {
                                 Canvas(modifier = Modifier.size(168.dp)) {
-                                    val p = rippleProgress.value
+                                    val p = oracleWave.value
                                     val maxR = size.minDimension / 2f
                                     listOf(0f, 0.33f, 0.66f).forEach { offset ->
                                         val wave = (p + offset) % 1f
@@ -380,7 +523,7 @@ fun DecisionScreen(
                                     color = TableFeltDeep.copy(alpha = 0.85f)
                                 ) {
                                     Text(
-                                        text = "Оракул міркує…",
+                                        text = "Думаю…",
                                         style = MaterialTheme.typography.titleMedium,
                                         color = BrassBright,
                                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
@@ -401,13 +544,13 @@ fun DecisionScreen(
                                             verticalArrangement = Arrangement.spacedBy(8.dp)
                                         ) {
                                             Text(
-                                                text = "Зосередься на питанні й запитай Оракула",
+                                                text = "Загадай питання і натисни кнопку",
                                                 style = MaterialTheme.typography.bodyLarge,
                                                 color = IvoryMuted,
                                                 textAlign = TextAlign.Center
                                             )
                                             Text(
-                                                text = "Чесний баланс 1:1:1 — 7 позитивних, 7 нейтральних, 7 негативних",
+                                                text = "По 7 відповідей кожного типу",
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = IvoryMuted.copy(alpha = 0.72f),
                                                 textAlign = TextAlign.Center
@@ -446,15 +589,15 @@ fun DecisionScreen(
                     }
 
                     BrassButton(
-                        text = if (oracleAnswer == null) "Запитати Оракула" else "Запитати ще раз",
+                        text = if (oracleAnswer == null) "Запитати" else "Спитати ще раз",
                         enabled = !isConsultingOracle,
                         onClick = {
                             scope.launch {
                                 isConsultingOracle = true
                                 haptics.tick()
                                 if (!reducedMotion) {
-                                    rippleProgress.snapTo(0f)
-                                    rippleProgress.animateTo(1f, tween(920))
+                                    oracleWave.snapTo(0f)
+                                    oracleWave.animateTo(1f, tween(860))
                                 }
                                 val ans = engine.askOracle()
                                 oracleAnswer = ans
@@ -499,7 +642,7 @@ fun DecisionScreen(
                         OutlinedTextField(
                             value = quickAddOption,
                             onValueChange = { quickAddOption = it },
-                            label = { Text("Швидко додати варіант") },
+                            label = { Text("Додати варіант") },
                             singleLine = true,
                             colors = aleaTextFieldColors(),
                             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
@@ -553,11 +696,7 @@ fun DecisionScreen(
                                     },
                                     modifier = Modifier.size(40.dp)
                                 ) {
-                                    Icon(
-                                        Icons.Outlined.DeleteOutline,
-                                        contentDescription = "Очистити список",
-                                        tint = IvoryMuted
-                                    )
+                                    Icon(Icons.Outlined.DeleteOutline, "Очистити список", tint = IvoryMuted)
                                 }
                             }
                         }
@@ -596,7 +735,7 @@ fun DecisionScreen(
                             )
                         }
                         BrassButton(
-                            text = "Обрати випадково",
+                            text = "Обрати",
                             enabled = !isCyclingCustom && parsedCustomItems.isNotEmpty(),
                             onClick = {
                                 val items = parsedCustomItems
@@ -604,8 +743,7 @@ fun DecisionScreen(
                                 scope.launch {
                                     isCyclingCustom = true
                                     if (!reducedMotion && items.size > 1) {
-                                        // Shuffle across the full list rather than just the first 7 entries
-                                        repeat(7) {
+                                        repeat(6) {
                                             customPicked = items[trng.nextInt(items.size)]
                                             haptics.tick()
                                             delay(65)
@@ -623,6 +761,143 @@ fun DecisionScreen(
                             modifier = Modifier.weight(1f)
                         )
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DecisionMedallion3D(
+    faceYes: Boolean?,
+    absCos: Float,
+    sinT: Float,
+    edgeHalf: Float,
+    modifier: Modifier = Modifier
+) {
+    val edgeShift = sinT * edgeHalf
+    val faceY = edgeShift * 0.65f
+    val backY = -edgeShift * 0.85f
+    val accent = when (faceYes) {
+        true -> EmeraldPulse
+        false -> CrimsonSuit
+        null -> BrassGold
+    }
+
+    Box(modifier = modifier, contentAlignment = Alignment.Center) {
+        if (abs(sinT) > 0.04f) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val r = size.minDimension / 2f
+                val cx = size.width / 2f
+                val cy = size.height / 2f
+                val ry = (r * absCos).coerceAtLeast(1f)
+                val edgeBrush = Brush.horizontalGradient(
+                    listOf(BrassMuted, BrassGold, BrassBright, BrassGold, Color(0xFF5D4B28))
+                )
+                val slices = 14
+                for (i in 0..slices) {
+                    val f = i.toFloat() / slices
+                    val sliceY = backY + (faceY - backY) * f
+                    drawOval(
+                        brush = edgeBrush,
+                        topLeft = Offset(cx - r, cy + sliceY - ry),
+                        size = Size(r * 2f, ry * 2f)
+                    )
+                }
+            }
+        }
+
+        if (absCos > 0.02f) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        translationY = faceY
+                        scaleY = absCos.coerceAtLeast(0.02f)
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val r = size.minDimension / 2f
+                    val center = Offset(size.width / 2f, size.height / 2f)
+                    val innerFill = when (faceYes) {
+                        true -> Brush.radialGradient(listOf(Color(0xFF174534), Color(0xFF0A1D16)), center, r)
+                        false -> Brush.radialGradient(listOf(Color(0xFF4B1E21), Color(0xFF1D0D0F)), center, r)
+                        null -> Brush.radialGradient(listOf(Color(0xFF282419), Color(0xFF11100B)), center, r)
+                    }
+                    drawCircle(
+                        brush = Brush.linearGradient(listOf(BrassBright, accent, BrassMuted, accent)),
+                        radius = r,
+                        center = center
+                    )
+                    drawCircle(brush = innerFill, radius = r * 0.87f, center = center)
+
+                    // Subtle engraved ticks around the medallion rim
+                    for (deg in 0 until 360 step 15) {
+                        val a = Math.toRadians(deg.toDouble())
+                        val len = if (deg % 45 == 0) 0.77f else 0.82f
+                        drawLine(
+                            color = accent.copy(alpha = 0.55f),
+                            start = Offset(center.x + (r * len * cos(a)).toFloat(), center.y + (r * len * sin(a)).toFloat()),
+                            end = Offset(center.x + (r * 0.855f * cos(a)).toFloat(), center.y + (r * 0.855f * sin(a)).toFloat()),
+                            strokeWidth = if (deg % 45 == 0) 2.dp.toPx() else 1.2.dp.toPx(),
+                            cap = StrokeCap.Round
+                        )
+                    }
+
+                    // Crisp geometric emblem above the word
+                    when (faceYes) {
+                        true -> {
+                            val check = Path().apply {
+                                moveTo(center.x - r * 0.24f, center.y - r * 0.14f)
+                                lineTo(center.x - r * 0.06f, center.y + r * 0.04f)
+                                lineTo(center.x + r * 0.26f, center.y - r * 0.28f)
+                            }
+                            drawPath(check, color = EmeraldPulse, style = Stroke(width = 4.5.dp.toPx(), cap = StrokeCap.Round))
+                        }
+                        false -> {
+                            val d = r * 0.18f
+                            val cyShift = center.y - r * 0.12f
+                            drawLine(CrimsonSuit, Offset(center.x - d, cyShift - d), Offset(center.x + d, cyShift + d), 4.5.dp.toPx(), StrokeCap.Round)
+                            drawLine(CrimsonSuit, Offset(center.x + d, cyShift - d), Offset(center.x - d, cyShift + d), 4.5.dp.toPx(), StrokeCap.Round)
+                        }
+                        null -> {
+                            drawCircle(
+                                color = BrassGold.copy(alpha = 0.45f),
+                                radius = r * 0.42f,
+                                center = center,
+                                style = Stroke(width = 1.4.dp.toPx())
+                            )
+                        }
+                    }
+
+                    // Sweeping specular light
+                    drawCircle(
+                        brush = Brush.linearGradient(
+                            colors = listOf(Color.Transparent, Color.White.copy(alpha = 0.15f + abs(sinT) * 0.2f), Color.Transparent),
+                            start = Offset(0f, center.y - r * 0.5f + r * sinT * 0.6f),
+                            end = Offset(size.width, center.y + r * 0.4f + r * sinT * 0.6f)
+                        ),
+                        radius = r * 0.87f,
+                        center = center
+                    )
+                }
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(bottom = if (faceYes == null) 0.dp else 30.dp),
+                    contentAlignment = if (faceYes == null) Alignment.Center else Alignment.BottomCenter
+                ) {
+                    Text(
+                        text = when (faceYes) {
+                            true -> "ТАК"
+                            false -> "НІ"
+                            null -> "?"
+                        },
+                        style = if (faceYes == null) MaterialTheme.typography.displayLarge else MaterialTheme.typography.headlineLarge,
+                        color = if (faceYes == null) BrassBright else accent
+                    )
                 }
             }
         }

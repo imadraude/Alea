@@ -275,6 +275,10 @@ class TrngEngine(
         return result
     }
 
+    fun snapshotRawBytes(): ByteArray = synchronized(lock) { rawRing.snapshot() }
+
+    fun snapshotOutputBytes(): ByteArray = synchronized(lock) { outputRing.snapshot() }
+
     fun activeSourceLabel(): String {
         val cfg = _config.value
         val parts = mutableListOf<String>()
@@ -291,6 +295,7 @@ class TrngEngine(
         for (i in waveformRing.indices) {
             orderedWaveform[i] = waveformRing[(waveformCursor + i) % waveformRing.size]
         }
+        // Skip cloning 4 KB ring buffers on every periodic UI tick; EntropyLab snapshots them on demand.
         _telemetry.value = EntropyTelemetry(
             totalRawBits = totalRawBits,
             totalDebiasedBits = totalDebiasedBits,
@@ -300,15 +305,15 @@ class TrngEngine(
             sensorBytes = sensorBytes,
             micBytes = micBytes,
             cameraBytes = cameraBytes,
-            recentRawBytes = rawRing.snapshot(),
-            recentOutputBytes = outputRing.snapshot(),
+            recentRawBytes = ByteArray(0),
+            recentOutputBytes = ByteArray(0),
             recentWaveform = orderedWaveform,
             vonNeumannEfficiency = vonNeumann.efficiency
         )
     }
 
     companion object {
-        private const val TELEMETRY_PUBLISH_INTERVAL_MS = 90L
+        private const val TELEMETRY_PUBLISH_INTERVAL_MS = 200L
     }
 
     private fun longToBytes(value: Long): ByteArray {

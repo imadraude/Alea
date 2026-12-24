@@ -114,7 +114,6 @@ fun EntropyLabScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val telemetry by telemetryFlow.collectAsStateWithLifecycle()
 
     var showRawBitmap by rememberSaveable { mutableStateOf(false) }
     var testSampleBytes by remember { mutableStateOf(ByteArray(0)) }
@@ -127,12 +126,12 @@ fun EntropyLabScreen(
 
     fun refreshStats() {
         val sample = if (showRawBitmap) {
-            telemetry.recentRawBytes
+            trngEngine.snapshotRawBytes()
         } else {
             trngEngine.nextBytes(2048)
         }
         testSampleBytes = sample
-        stats = EntropyStatistics.analyze(sample, telemetry.vonNeumannEfficiency)
+        stats = EntropyStatistics.analyze(sample, trngEngine.vonNeumann.efficiency)
     }
 
     LaunchedEffect(showRawBitmap) {
@@ -197,10 +196,10 @@ fun EntropyLabScreen(
                 }
                 isExporting = false
                 result.onSuccess {
-                    exportSuccess = "Збережено 64 КБ справжнього TRNG-потоку"
+                    exportSuccess = "Збережено 64 КБ випадкових байтів"
                     haptics.snap()
                 }.onFailure {
-                    exportError = "Не вдалося записати файл: ${it.localizedMessage ?: "невідома помилка"}"
+                    exportError = "Не вийшло записати файл: ${it.localizedMessage ?: "невідома помилка"}"
                     haptics.error()
                 }
             }
@@ -216,43 +215,42 @@ fun EntropyLabScreen(
     ) {
         item {
             Text(
-                text = "Лабораторія ентропії",
+                text = "Ентропія",
                 style = MaterialTheme.typography.headlineLarge,
                 color = IvoryInk
             )
             Spacer(Modifier.height(2.dp))
             Text(
-                text = "Джерела шуму, екстрактор фон Неймана та жива статистика",
+                text = "Джерела шуму й тести випадковості",
                 style = MaterialTheme.typography.bodyMedium,
                 color = IvoryMuted
             )
         }
 
-        // Source switches
+        // Source switches — only counters observe telemetryFlow so toggles stay snappy
         item {
             FeltCard(brassAccent = true) {
                 Column(
                     modifier = Modifier.padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    SourceToggleRow(
+                    LiveSourceToggleRow(
                         title = "Датчики руху",
-                        subtitle = if (hardwareStatus.sensorsActive) {
-                            "Активно • ${telemetry.sensorBytes} байт"
-                        } else {
-                            "Акселерометр, гіроскоп, магнітометр"
-                        },
+                        telemetryFlow = telemetryFlow,
+                        activeText = { t -> "Активно • ${t.sensorBytes} байт" },
+                        idleText = "Акселерометр, гіроскоп, магнітометр",
                         checked = config.useSensors,
                         runState = if (hardwareStatus.sensorsActive) SourceRunState.ACTIVE else SourceRunState.IDLE,
                         onCheckedChange = { onUpdateConfig(config.copy(useSensors = it)) }
                     )
-                    SourceToggleRow(
+                    LiveSourceToggleRow(
                         title = "Мікрофон (UNPROCESSED)",
-                        subtitle = hardwareStatus.micError ?: when (hardwareStatus.micState) {
-                            SourceRunState.STARTING -> "Запуск аудіопотоку…"
-                            SourceRunState.ACTIVE -> "Активно • ${telemetry.micBytes} байт сирого PCM"
+                        telemetryFlow = telemetryFlow,
+                        activeText = { t -> "Активно • ${t.micBytes} байт" },
+                        idleText = hardwareStatus.micError ?: when (hardwareStatus.micState) {
+                            SourceRunState.STARTING -> "Запускаю…"
                             SourceRunState.ERROR -> "Помилка мікрофона"
-                            SourceRunState.IDLE -> "Молодші біти теплового та акустичного шуму"
+                            else -> "Молодші біти сирого PCM"
                         },
                         checked = config.useMicrophone,
                         runState = hardwareStatus.micState,
@@ -273,13 +271,14 @@ fun EntropyLabScreen(
                             }
                         }
                     )
-                    SourceToggleRow(
-                        title = "Шум камери (Camera2)",
-                        subtitle = hardwareStatus.cameraError ?: when (hardwareStatus.cameraState) {
-                            SourceRunState.STARTING -> "Відкриття сенсора камери…"
-                            SourceRunState.ACTIVE -> "Активно • ${telemetry.cameraBytes} байт • прикрий об'єктив"
+                    LiveSourceToggleRow(
+                        title = "Камера (Camera2)",
+                        telemetryFlow = telemetryFlow,
+                        activeText = { t -> "Активно • ${t.cameraBytes} байт • прикрий об’єктив" },
+                        idleText = hardwareStatus.cameraError ?: when (hardwareStatus.cameraState) {
+                            SourceRunState.STARTING -> "Відкриваю камеру…"
                             SourceRunState.ERROR -> "Помилка камери"
-                            SourceRunState.IDLE -> "Дробовий і тепловий шум CMOS-матриці"
+                            else -> "Шум CMOS-матриці"
                         },
                         checked = config.useCamera,
                         runState = hardwareStatus.cameraState,
@@ -301,17 +300,19 @@ fun EntropyLabScreen(
                         }
                     )
                     SourceToggleRow(
-                        title = "Апаратний TRNG процесора",
-                        subtitle = "Підмішує SecureRandom ядра (вимкни для чистого тесту сенсорів)",
+                        title = "TRNG процесора",
+                        subtitle = "SecureRandom ядра (вимкни для чистого тесту датчиків)",
                         checked = config.useHardwareOsRng,
                         runState = if (config.useHardwareOsRng) SourceRunState.ACTIVE else SourceRunState.IDLE,
                         onCheckedChange = { onUpdateConfig(config.copy(useHardwareOsRng = it)) }
                     )
-                    SourceToggleRow(
+                    LiveSourceToggleRow(
                         title = "Екстрактор фон Неймана",
-                        subtitle = "Пара 01→0, 10→1 • ефективність ${
-                            formatUk("%.1f%%", telemetry.vonNeumannEfficiency * 100.0)
-                        }",
+                        telemetryFlow = telemetryFlow,
+                        activeText = { t ->
+                            "01→0, 10→1 • ефективність ${formatUk("%.1f%%", t.vonNeumannEfficiency * 100.0)}"
+                        },
+                        idleText = "Прибирає перекіс 0/1",
                         checked = config.useVonNeumann,
                         runState = if (config.useVonNeumann) SourceRunState.ACTIVE else SourceRunState.IDLE,
                         onCheckedChange = { onUpdateConfig(config.copy(useVonNeumann = it)) }
@@ -319,7 +320,7 @@ fun EntropyLabScreen(
 
                     AnimatedVisibility(visible = allSourcesOff) {
                         Text(
-                            text = "Усі фізичні джерела вимкнено. Пул працює лише на внутрішньому стані SHA-256 — увімкни хоча б одне джерело.",
+                            text = "Усі джерела вимкнено. Лишився тільки внутрішній стан SHA-256 — краще увімкни хоча б одне.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = AmberWarn
                         )
@@ -360,51 +361,17 @@ fun EntropyLabScreen(
             )
         }
 
-        // Live oscilloscope
+        // Live oscilloscope isolated in its own composable
         item {
-            FeltCard {
-                Column(modifier = Modifier.padding(14.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "Осцилограф шуму",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = IvoryInk
-                        )
-                        Text(
-                            text = "${formatCompactBits(telemetry.totalRawBits)} → ${
-                                formatCompactBits(telemetry.totalDebiasedBits)
-                            }",
-                            style = MonoReadoutSmall,
-                            color = BrassGold
-                        )
-                    }
-                    Spacer(Modifier.height(10.dp))
-                    NoiseOscilloscope(
-                        waveform = telemetry.recentWaveform,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(88.dp)
-                    )
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        text = "Потік: ${telemetry.rawBitsPerSecond} біт/с сир. → ${telemetry.debiasedBitsPerSecond} біт/с після екстрактора",
-                        style = MonoReadoutSmall,
-                        color = IvoryMuted
-                    )
-                }
-            }
+            LiveOscilloscopeCard(telemetryFlow = telemetryFlow)
         }
 
-        // Entropy bitmap (Raw vs Whitened) — exact 2:1 aspect ratio for 64×32 pixels
+        // Entropy bitmap (Raw vs Whitened) — exact 2:1 aspect ratio, updated only on demand / every 2s
         item {
             FeltCard {
                 Column(modifier = Modifier.padding(14.dp)) {
                     Text(
-                        text = "Бітмап ентропії (64×32)",
+                        text = "Бітмап 64×32",
                         style = MaterialTheme.typography.titleMedium,
                         color = IvoryInk
                     )
@@ -415,9 +382,8 @@ fun EntropyLabScreen(
                         onSelect = { showRawBitmap = (it == 1) }
                     )
                     Spacer(Modifier.height(10.dp))
-                    val bitmapBytes = if (showRawBitmap) telemetry.recentRawBytes else testSampleBytes
                     EntropyBitmapGrid(
-                        bytes = bitmapBytes,
+                        bytes = testSampleBytes,
                         modifier = Modifier
                             .fillMaxWidth()
                             .aspectRatio(2f)
@@ -483,7 +449,7 @@ fun EntropyLabScreen(
 
                     if (stats.sampleCount < 64) {
                         Text(
-                            text = "Замало сирих даних у буфері для обраного режиму (${stats.sampleCount} байт). Потрясіть телефон, проведіть пальцем по зоні вище або натисніть «Оновити».",
+                            text = "Поки лише ${stats.sampleCount} байт. Потряси телефон, поводь пальцем вище або натисни «Оновити».",
                             style = MaterialTheme.typography.bodyMedium,
                             color = AmberWarn
                         )
@@ -635,12 +601,72 @@ private fun EntropyTouchPad(
                 }
                 if (trail.isEmpty()) {
                     Text(
-                        text = "Проведи пальцем, щоб підмішати шум дотиків у пул",
+                        text = "Поводь пальцем, щоб додати шуму",
                         style = MaterialTheme.typography.bodyMedium,
                         color = IvoryMuted.copy(alpha = 0.78f)
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun LiveSourceToggleRow(
+    title: String,
+    telemetryFlow: StateFlow<EntropyTelemetry>,
+    activeText: (EntropyTelemetry) -> String,
+    idleText: String,
+    checked: Boolean,
+    runState: SourceRunState,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    val telemetry by telemetryFlow.collectAsStateWithLifecycle()
+    SourceToggleRow(
+        title = title,
+        subtitle = if (runState == SourceRunState.ACTIVE) activeText(telemetry) else idleText,
+        checked = checked,
+        runState = runState,
+        onCheckedChange = onCheckedChange
+    )
+}
+
+@Composable
+private fun LiveOscilloscopeCard(telemetryFlow: StateFlow<EntropyTelemetry>) {
+    val telemetry by telemetryFlow.collectAsStateWithLifecycle()
+    FeltCard {
+        Column(modifier = Modifier.padding(14.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Осцилограф",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = IvoryInk
+                )
+                Text(
+                    text = "${formatCompactBits(telemetry.totalRawBits)} → ${
+                        formatCompactBits(telemetry.totalDebiasedBits)
+                    }",
+                    style = MonoReadoutSmall,
+                    color = BrassGold
+                )
+            }
+            Spacer(Modifier.height(10.dp))
+            NoiseOscilloscope(
+                waveform = telemetry.recentWaveform,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(88.dp)
+            )
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = "Швидкість: ${telemetry.rawBitsPerSecond} біт/с сир. → ${telemetry.debiasedBitsPerSecond} біт/с чист.",
+                style = MonoReadoutSmall,
+                color = IvoryMuted
+            )
         }
     }
 }

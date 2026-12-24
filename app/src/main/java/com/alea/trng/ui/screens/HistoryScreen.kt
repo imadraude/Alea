@@ -224,7 +224,7 @@ fun HistoryScreen(
                         labelRight = "Решка",
                         countRight = tails,
                         colorRight = IvoryMuted,
-                        note = "Ураховано і поодинокі кидки, і серії"
+                        note = "Разом із серіями"
                     )
                 } else null
             }
@@ -239,7 +239,7 @@ fun HistoryScreen(
                         labelRight = "Ні",
                         countRight = no,
                         colorRight = CrimsonSuit,
-                        note = "Статистика режиму «Так / Ні»"
+                        note = "Тільки «Так / Ні»"
                     )
                 } else null
             }
@@ -331,7 +331,7 @@ fun HistoryScreen(
 
             if (history.size >= AppStorage.MAX_HISTORY) {
                 Text(
-                    text = "Зберігаються останні ${AppStorage.MAX_HISTORY} записів локально на пристрої",
+                    text = "Зберігаються останні ${AppStorage.MAX_HISTORY} записів",
                     style = MaterialTheme.typography.labelSmall,
                     color = IvoryMuted
                 )
@@ -459,9 +459,9 @@ fun HistoryScreen(
                         Spacer(Modifier.height(4.dp))
                         Text(
                             text = if (history.isEmpty()) {
-                                "Усі кидки кубиків, оберти колеса, числа та рішення автоматично з'являтимуться тут."
+                                "Тут з’являться твої кидки, оберти й рішення."
                             } else {
-                                "Спробуй змінити фільтр або пошуковий запит."
+                                "Спробуй інший фільтр або запит."
                             },
                             style = MaterialTheme.typography.bodyMedium,
                             color = IvoryMuted
@@ -478,14 +478,20 @@ fun HistoryScreen(
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .background(TableFeltDeep.copy(alpha = 0.92f))
                                     .padding(vertical = 4.dp)
                             ) {
-                                Text(
-                                    text = dateLabel,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = BrassGold
-                                )
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = TableFeltElevated.copy(alpha = 0.94f),
+                                    border = BorderStroke(1.dp, TableFeltBorder)
+                                ) {
+                                    Text(
+                                        text = dateLabel,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = BrassGold,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                                    )
+                                }
                             }
                         }
                         items(entries, key = { it.id }) { entry ->
@@ -502,15 +508,16 @@ fun HistoryScreen(
                                         deleteWithUndo(entry)
                                     }
                                 },
-                                modifier = Modifier.animateItem(),
                                 backgroundContent = {
+                                    val isSwiping = dismissState.dismissDirection == SwipeToDismissBoxValue.EndToStart
                                     val bgColor by animateColorAsState(
-                                        targetValue = if (dismissState.targetValue == SwipeToDismissBoxValue.EndToStart) {
-                                            CrimsonSuit.copy(alpha = 0.28f)
-                                        } else {
-                                            TableFeltDeep
+                                        targetValue = when {
+                                            dismissState.targetValue == SwipeToDismissBoxValue.EndToStart ->
+                                                CrimsonSuit.copy(alpha = 0.28f)
+                                            isSwiping -> CrimsonSuit.copy(alpha = 0.14f)
+                                            else -> Color.Transparent
                                         },
-                                        animationSpec = tween(150),
+                                        animationSpec = tween(140),
                                         label = "swipeBg"
                                     )
                                     Box(
@@ -521,11 +528,13 @@ fun HistoryScreen(
                                             .padding(end = 20.dp),
                                         contentAlignment = Alignment.CenterEnd
                                     ) {
-                                        Icon(
-                                            imageVector = Icons.Outlined.DeleteOutline,
-                                            contentDescription = "Видалити",
-                                            tint = CrimsonSuit
-                                        )
+                                        if (isSwiping) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.DeleteOutline,
+                                                contentDescription = "Видалити",
+                                                tint = CrimsonSuit
+                                            )
+                                        }
                                     }
                                 }
                             ) {
@@ -560,11 +569,16 @@ fun HistoryScreen(
                                             }
 
                                             Column(modifier = Modifier.weight(1f)) {
+                                                val displayPrimary = if (isExpanded) {
+                                                    entry.primaryResult
+                                                } else {
+                                                    entry.primaryResult.replace("\n", " • ")
+                                                }
                                                 Text(
-                                                    text = entry.primaryResult,
+                                                    text = displayPrimary,
                                                     style = MaterialTheme.typography.titleMedium,
                                                     color = IvoryInk,
-                                                    maxLines = if (isExpanded) 10 else 2,
+                                                    maxLines = if (isExpanded) 12 else 2,
                                                     overflow = TextOverflow.Ellipsis
                                                 )
                                                 if (entry.details.isNotBlank()) {
@@ -693,7 +707,7 @@ fun HistoryScreen(
             title = { Text("Очистити всю історію?", color = IvoryInk) },
             text = {
                 Text(
-                    "Усі ${history.size} збережених результатів буде видалено з пристрою.",
+                    "Видалити всі ${history.size} записів із пристрою?",
                     color = IvoryMuted
                 )
             },

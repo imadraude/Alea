@@ -34,6 +34,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -91,23 +92,27 @@ fun TableHubScreen(
     onSelectTool: (ToolKind) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val telemetry by telemetryFlow.collectAsStateWithLifecycle()
-
-    val sourceDots = buildList {
-        if (config.useSensors) add(if (hardwareStatus.sensorsActive) EmeraldPulse else IvoryMuted)
-        if (config.useMicrophone) add(if (hardwareStatus.micActive) BrassBright else AmberWarn)
-        if (config.useCamera) add(if (hardwareStatus.cameraActive) Color(0xFF7BD3EA) else AmberWarn)
-        if (config.useHardwareOsRng) add(BrassGold)
-        if (isEmpty()) add(IvoryMuted.copy(alpha = 0.5f))
+    // Only the tiny leaf composables observe telemetryFlow so the grid itself never recomposes.
+    val sourceDots = remember(config, hardwareStatus) {
+        buildList {
+            if (config.useSensors) add(if (hardwareStatus.sensorsActive) EmeraldPulse else IvoryMuted)
+            if (config.useMicrophone) add(if (hardwareStatus.micActive) BrassBright else AmberWarn)
+            if (config.useCamera) add(if (hardwareStatus.cameraActive) Color(0xFF7BD3EA) else AmberWarn)
+            if (config.useHardwareOsRng) add(BrassGold)
+            if (isEmpty()) add(IvoryMuted.copy(alpha = 0.5f))
+        }
     }
     val activeCount = sourceDots.size
     val isAnyPhysical = hardwareStatus.sensorsActive || hardwareStatus.micActive || hardwareStatus.cameraActive
-    val sourceSummary = when {
-        !config.useSensors && !config.useMicrophone && !config.useCamera && !config.useHardwareOsRng -> "Пул стану"
-        activeCount == 1 && config.useSensors -> "Датчики"
-        activeCount == 1 && config.useHardwareOsRng -> "TRNG SoC"
-        else -> ukCount(activeCount, "джерело", "джерела", "джерел")
+    val sourceSummary = remember(config, activeCount) {
+        when {
+            !config.useSensors && !config.useMicrophone && !config.useCamera && !config.useHardwareOsRng -> "Лише пул"
+            activeCount == 1 && config.useSensors -> "Датчики"
+            activeCount == 1 && config.useHardwareOsRng -> "TRNG SoC"
+            else -> ukCount(activeCount, "джерело", "джерела", "джерел")
+        }
     }
+    val timeFmt = remember { SimpleDateFormat("HH:mm", UkLocale) }
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -129,10 +134,10 @@ fun TableHubScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    LiveEntropyBadge(
+                    LiveHubBadge(
+                        telemetryFlow = telemetryFlow,
                         sourceDots = sourceDots,
                         sourceSummary = sourceSummary,
-                        totalDebiasedBits = telemetry.totalDebiasedBits,
                         isHardwareActive = isAnyPhysical,
                         onClick = onOpenLab
                     )
@@ -142,7 +147,7 @@ fun TableHubScreen(
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.Vibration,
-                            contentDescription = if (hapticsEnabled) "Вимкнути тактильний відгук" else "Увімкнути тактильний відгук",
+                            contentDescription = if (hapticsEnabled) "Вимкнути вібрацію" else "Увімкнути вібрацію",
                             tint = if (hapticsEnabled) BrassGold else IvoryMuted.copy(alpha = 0.55f),
                             modifier = Modifier.drawWithContent {
                                 drawContent()
@@ -162,54 +167,13 @@ fun TableHubScreen(
             }
         }
 
-        // Live mini-oscilloscope strip
         item {
-            FeltCard(
-                onClick = onOpenLab,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Живий потік шуму",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = IvoryInk
-                        )
-                        Spacer(Modifier.height(3.dp))
-                        val rateText = when {
-                            telemetry.debiasedBitsPerSecond > 0 ->
-                                "${telemetry.debiasedBitsPerSecond} біт/с чист. (з ${telemetry.rawBitsPerSecond} сир.)"
-                            telemetry.rawBitsPerSecond > 0 ->
-                                "${telemetry.rawBitsPerSecond} біт/с сир. • SHA-256"
-                            else ->
-                                "Фізична ентропія • SHA-256"
-                        }
-                        Text(
-                            text = rateText,
-                            style = MonoReadoutSmall,
-                            color = IvoryMuted,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    MiniNoiseStrip(
-                        waveform = telemetry.recentWaveform,
-                        modifier = Modifier
-                            .width(104.dp)
-                            .height(38.dp)
-                            .semantics { contentDescription = "Осцилограф шуму" }
-                    )
-                }
-            }
+            LiveNoiseStripCard(
+                telemetryFlow = telemetryFlow,
+                onOpenLab = onOpenLab
+            )
         }
 
-        // 2 featured tactile tools: Wheel & Dice
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -217,14 +181,14 @@ fun TableHubScreen(
             ) {
                 FeaturedToolCard(
                     title = "Колесо",
-                    subtitle = "Свій список і фізика",
+                    subtitle = "Свій список, оберт пальцем",
                     onClick = { onSelectTool(ToolKind.WHEEL) },
                     modifier = Modifier.weight(1f),
                     illustration = { WheelMiniGraphic(Modifier.size(56.dp)) }
                 )
                 FeaturedToolCard(
                     title = "Кубики",
-                    subtitle = "d4 – d100 + формули",
+                    subtitle = "d4–d100 і формули",
                     onClick = { onSelectTool(ToolKind.DICE) },
                     modifier = Modifier.weight(1f),
                     illustration = { D20MiniGraphic(Modifier.size(56.dp)) }
@@ -232,7 +196,6 @@ fun TableHubScreen(
             }
         }
 
-        // Remaining 6 tools in a crisp 2-column grid
         item {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(
@@ -248,7 +211,7 @@ fun TableHubScreen(
                     )
                     GridToolCard(
                         title = "Карти",
-                        subtitle = "36, 52 або 54 з джок.",
+                        subtitle = "36, 52 або 54 з джокерами",
                         icon = Icons.Outlined.Style,
                         onClick = { onSelectTool(ToolKind.CARDS) },
                         modifier = Modifier.weight(1f)
@@ -295,12 +258,9 @@ fun TableHubScreen(
             }
         }
 
-        // Last activity card fills the bottom gracefully and enables instant re-entry
         item {
             if (lastHistory != null) {
-                val timeFmt = SimpleDateFormat("HH:mm", UkLocale)
                 FeltCard(
-                    elevated = false,
                     onClick = { onSelectTool(lastHistory.tool) },
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -327,14 +287,14 @@ fun TableHubScreen(
                         }
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Останній запуск • ${lastHistory.tool.titleUk} • ${timeFmt.format(Date(lastHistory.timestampMs))}",
+                                text = "Останнє • ${lastHistory.tool.titleUk} • ${timeFmt.format(Date(lastHistory.timestampMs))}",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = IvoryMuted,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = lastHistory.primaryResult,
+                                text = lastHistory.primaryResult.replace("\n", " • "),
                                 style = MaterialTheme.typography.titleMedium,
                                 color = BrassBright,
                                 maxLines = 1,
@@ -347,7 +307,7 @@ fun TableHubScreen(
                         ) {
                             Icon(
                                 imageVector = Icons.Outlined.History,
-                                contentDescription = "Уся історія",
+                                contentDescription = "Історія",
                                 tint = IvoryMuted
                             )
                         }
@@ -367,12 +327,12 @@ fun TableHubScreen(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "100% локальний TRNG",
+                                text = "Працює офлайн",
                                 style = MaterialTheme.typography.titleMedium,
                                 color = IvoryInk
                             )
                             Text(
-                                text = "Жодного інтернету — заглянь у вкладку «Ентропія», щоб побачити тести шуму",
+                                text = "Усі тести шуму у вкладці «Ентропія»",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = IvoryMuted,
                                 maxLines = 2
@@ -386,6 +346,75 @@ fun TableHubScreen(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun LiveHubBadge(
+    telemetryFlow: StateFlow<EntropyTelemetry>,
+    sourceDots: List<Color>,
+    sourceSummary: String,
+    isHardwareActive: Boolean,
+    onClick: () -> Unit
+) {
+    val telemetry by telemetryFlow.collectAsStateWithLifecycle()
+    LiveEntropyBadge(
+        sourceDots = sourceDots,
+        sourceSummary = sourceSummary,
+        totalDebiasedBits = telemetry.totalDebiasedBits,
+        isHardwareActive = isHardwareActive,
+        onClick = onClick
+    )
+}
+
+@Composable
+private fun LiveNoiseStripCard(
+    telemetryFlow: StateFlow<EntropyTelemetry>,
+    onOpenLab: () -> Unit
+) {
+    val telemetry by telemetryFlow.collectAsStateWithLifecycle()
+    FeltCard(
+        onClick = onOpenLab,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Потік шуму",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = IvoryInk
+                )
+                Spacer(Modifier.height(3.dp))
+                val rateText = when {
+                    telemetry.debiasedBitsPerSecond > 0 ->
+                        "${telemetry.debiasedBitsPerSecond} біт/с чист. (з ${telemetry.rawBitsPerSecond} сир.)"
+                    telemetry.rawBitsPerSecond > 0 ->
+                        "${telemetry.rawBitsPerSecond} біт/с сир. • SHA-256"
+                    else ->
+                        "Фізичні датчики • SHA-256"
+                }
+                Text(
+                    text = rateText,
+                    style = MonoReadoutSmall,
+                    color = IvoryMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            MiniNoiseStrip(
+                waveform = telemetry.recentWaveform,
+                modifier = Modifier
+                    .width(104.dp)
+                    .height(38.dp)
+                    .semantics { contentDescription = "Осцилограф шуму" }
+            )
         }
     }
 }
@@ -577,9 +606,6 @@ private fun WheelMiniGraphic(modifier: Modifier = Modifier) {
     }
 }
 
-/**
- * Faceted icosahedron d20 miniature echoing Alea's launcher icon.
- */
 @Composable
 private fun D20MiniGraphic(modifier: Modifier = Modifier) {
     Canvas(modifier = modifier) {

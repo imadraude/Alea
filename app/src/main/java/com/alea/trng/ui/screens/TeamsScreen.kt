@@ -210,7 +210,7 @@ fun TeamsScreen(
     Column(modifier = modifier.fillMaxSize()) {
         ToolTopBar(
             title = "Команди і списки",
-            subtitle = "Чесне жеребкування за Фішером-Єйтсом",
+            subtitle = "Випадковий поділ і перемішування",
             onBack = onBack,
             actions = {
                 if (activePresetId != null && listPresets.any { it.id == activePresetId }) {
@@ -481,7 +481,7 @@ fun TeamsScreen(
                             val note = if (teamCount > parsedItems.size) {
                                 "Обмежено до кількості учасників ($effectiveTeamCount)"
                             } else {
-                                "Приблизно по $perTeam у команді"
+                                "По ~$perTeam у команді"
                             }
                             Text(
                                 text = note,

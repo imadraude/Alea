@@ -184,7 +184,7 @@ fun NumbersScreen(
     Column(modifier = modifier.fillMaxSize()) {
         ToolTopBar(
             title = "Числа",
-            subtitle = "Rejection sampling • без modulo-зміщення",
+            subtitle = "Рівномірні випадкові числа в діапазоні",
             onBack = onBack,
             actions = {
                 if (results.isNotEmpty()) {
@@ -262,7 +262,7 @@ fun NumbersScreen(
                                 color = IvoryMuted
                             )
                             Text(
-                                text = "Натисни кнопку для генерації",
+                                text = "Натисни кнопку нижче",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = IvoryMuted
                             )
@@ -389,7 +389,7 @@ fun NumbersScreen(
 
                     AnimatedVisibility(visible = boundsSwapped) {
                         Text(
-                            text = "Межі буде автоматично впорядковано: $low…$high",
+                            text = "Візьму діапазон $low…$high",
                             style = MaterialTheme.typography.labelSmall,
                             color = AmberWarn
                         )

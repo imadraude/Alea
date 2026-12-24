@@ -1,13 +1,9 @@
 package com.alea.trng.ui.components
 
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
@@ -58,7 +54,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -130,19 +126,20 @@ fun FeltBackdrop(
         modifier = modifier
             .fillMaxSize()
             .background(TableFeltDeep)
-            .drawBehind {
-                drawRect(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            Color(0xFF173128),
-                            Color(0xFF0E1D17),
-                            TableFeltDeep
-                        ),
-                        center = Offset(size.width * 0.5f, size.height * 0.14f),
-                        radius = size.maxDimension * 0.85f
-                    )
+            .drawWithCache {
+                val glow = Brush.radialGradient(
+                    colors = listOf(
+                        Color(0xFF173128),
+                        Color(0xFF0E1D17),
+                        TableFeltDeep
+                    ),
+                    center = Offset(size.width * 0.5f, size.height * 0.14f),
+                    radius = size.maxDimension * 0.85f
                 )
-                drawRect(brush = grainBrush)
+                onDrawBehind {
+                    drawRect(brush = glow)
+                    drawRect(brush = grainBrush)
+                }
             },
         content = content
     )
@@ -389,16 +386,7 @@ fun LiveEntropyBadge(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val infinite = rememberInfiniteTransition(label = "entropyPulse")
-    val pulseAlpha by infinite.animateFloat(
-        initialValue = 0.5f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(1100),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "pulseAlpha"
-    )
+    val borderColor = if (isHardwareActive) EmeraldPulse.copy(alpha = 0.5f) else TableFeltBorder
 
     Surface(
         modifier = modifier
@@ -413,7 +401,7 @@ fun LiveEntropyBadge(
             },
         shape = RoundedCornerShape(50),
         color = TableFeltSurface,
-        border = BorderStroke(1.dp, if (isHardwareActive) EmeraldPulse.copy(alpha = 0.45f) else TableFeltBorder)
+        border = BorderStroke(1.dp, borderColor)
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
@@ -426,7 +414,7 @@ fun LiveEntropyBadge(
                         modifier = Modifier
                             .size(7.dp)
                             .clip(CircleShape)
-                            .background(dotColor.copy(alpha = if (isHardwareActive) pulseAlpha else 0.75f))
+                            .background(dotColor)
                     )
                 }
             }
