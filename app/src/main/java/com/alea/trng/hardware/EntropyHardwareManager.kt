@@ -9,22 +9,32 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
+enum class SourceRunState {
+    IDLE,
+    STARTING,
+    ACTIVE,
+    ERROR
+}
+
 data class HardwareStatus(
     val sensorsActive: Boolean = false,
     val micActive: Boolean = false,
     val cameraActive: Boolean = false,
+    val micState: SourceRunState = SourceRunState.IDLE,
+    val cameraState: SourceRunState = SourceRunState.IDLE,
     val micError: String? = null,
     val cameraError: String? = null
 )
 
 class EntropyHardwareManager(
     context: Context,
-    private val trngEngine: TrngEngine
+    private val trngEngine: TrngEngine,
+    private val onConfigReverted: (EntropyConfig) -> Unit = {}
 ) : DefaultLifecycleObserver {
 
     val sensorCollector = SensorEntropyCollector(context, trngEngine)
-    val audioCollector = AudioEntropyCollector(context, trngEngine)
-    val cameraCollector = CameraEntropyCollector(context, trngEngine)
+    val audioCollector = AudioEntropyCollector(context, trngEngine) { refreshStatus() }
+    val cameraCollector = CameraEntropyCollector(context, trngEngine) { refreshStatus() }
 
     private var foreground = false
 
@@ -53,6 +63,8 @@ class EntropyHardwareManager(
             sensorsActive = sensorCollector.isRunning,
             micActive = audioCollector.isRunning,
             cameraActive = cameraCollector.isRunning,
+            micState = audioCollector.runState,
+            cameraState = cameraCollector.runState,
             micError = audioCollector.lastError,
             cameraError = cameraCollector.lastError
         )
@@ -61,10 +73,14 @@ class EntropyHardwareManager(
     private fun syncCollectors(config: EntropyConfig) {
         if (config.useSensors) sensorCollector.start() else sensorCollector.stop()
 
+        var nextConfig = config
+        var reverted = false
+
         if (config.useMicrophone) {
             val ok = audioCollector.start()
             if (!ok && !audioCollector.hasPermission()) {
-                trngEngine.updateConfig(trngEngine.config.value.copy(useMicrophone = false))
+                nextConfig = nextConfig.copy(useMicrophone = false)
+                reverted = true
             }
         } else {
             audioCollector.stop()
@@ -73,10 +89,16 @@ class EntropyHardwareManager(
         if (config.useCamera) {
             val ok = cameraCollector.start()
             if (!ok && !cameraCollector.hasPermission()) {
-                trngEngine.updateConfig(trngEngine.config.value.copy(useCamera = false))
+                nextConfig = nextConfig.copy(useCamera = false)
+                reverted = true
             }
         } else {
             cameraCollector.stop()
+        }
+
+        if (reverted) {
+            trngEngine.updateConfig(nextConfig)
+            onConfigReverted(nextConfig)
         }
         refreshStatus()
     }

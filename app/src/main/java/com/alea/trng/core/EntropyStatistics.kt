@@ -19,9 +19,12 @@ object EntropyStatistics {
                 monobitPassed = false,
                 chiSquared = 0.0,
                 chiSquaredPassed = false,
+                chiSquaredApplicable = false,
                 lag1Autocorrelation = 0.0,
                 runsCount = 0,
                 expectedRuns = 0.0,
+                runsZScore = 0.0,
+                runsPassed = false,
                 vonNeumannEfficiency = vonNeumannEfficiency
             )
         }
@@ -78,7 +81,8 @@ object EntropyStatistics {
             }
         }
         // For df = 255, 99% two-sided interval is roughly [193, 326]; allow [185, 335].
-        val chi2Passed = bytes.size >= 256 && chi2 in 185.0..335.0
+        val chi2Applicable = bytes.size >= 256
+        val chi2Passed = chi2Applicable && chi2 in 185.0..335.0
 
         val zeros = totalBits - ones
         val expectedRuns = if (totalBits > 0L) {
@@ -86,6 +90,15 @@ object EntropyStatistics {
         } else {
             0.0
         }
+        val runsZ = if (totalBits >= 64L && ones > 0L && zeros > 0L) {
+            val n = totalBits.toDouble()
+            val twoN1N0 = 2.0 * ones.toDouble() * zeros.toDouble()
+            val variance = (twoN1N0 * (twoN1N0 - n)) / (n * n * (n - 1.0))
+            if (variance > 1e-12) abs(runs.toDouble() - expectedRuns) / sqrt(variance) else 99.0
+        } else {
+            if (totalBits >= 64L) 99.0 else 0.0
+        }
+        val runsPassed = totalBits >= 64L && runsZ < 2.576
 
         val lag1 = computeLag1Autocorrelation(bytes, onesRatio, adjPairs, sameAdjPairs)
 
@@ -97,9 +110,12 @@ object EntropyStatistics {
             monobitPassed = monobitPassed,
             chiSquared = chi2,
             chiSquaredPassed = chi2Passed,
+            chiSquaredApplicable = chi2Applicable,
             lag1Autocorrelation = lag1,
             runsCount = runs,
             expectedRuns = expectedRuns,
+            runsZScore = runsZ,
+            runsPassed = runsPassed,
             vonNeumannEfficiency = vonNeumannEfficiency
         )
     }

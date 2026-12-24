@@ -19,14 +19,18 @@ import kotlinx.coroutines.launch
 
 class AudioEntropyCollector(
     private val context: Context,
-    private val trngEngine: TrngEngine
+    private val trngEngine: TrngEngine,
+    private val onStateChanged: () -> Unit = {}
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var job: Job? = null
 
     @Volatile
-    var isRunning: Boolean = false
+    var runState: SourceRunState = SourceRunState.IDLE
         private set
+
+    val isRunning: Boolean
+        get() = runState == SourceRunState.ACTIVE
 
     @Volatile
     var lastError: String? = null
@@ -40,9 +44,11 @@ class AudioEntropyCollector(
 
     @SuppressLint("MissingPermission")
     fun start(): Boolean {
-        if (isRunning) return true
+        if (runState == SourceRunState.ACTIVE || runState == SourceRunState.STARTING) return true
         if (!hasPermission()) {
             lastError = "Немає дозволу на мікрофон"
+            runState = SourceRunState.ERROR
+            onStateChanged()
             return false
         }
         val sampleRate = 44100
@@ -53,24 +59,31 @@ class AudioEntropyCollector(
         )
         if (minBuf <= 0) {
             lastError = "Не вдалося ініціалізувати буфер аудіо"
+            runState = SourceRunState.ERROR
+            onStateChanged()
             return false
         }
 
         val record = createAudioRecord(sampleRate, maxOf(minBuf, 2048))
         if (record == null) {
             lastError = "Мікрофон недоступний"
+            runState = SourceRunState.ERROR
+            onStateChanged()
             return false
         }
 
         lastError = null
-        isRunning = true
+        runState = SourceRunState.STARTING
+        onStateChanged()
         job = scope.launch {
             val pcm = ShortArray(1024)
             val packed = ByteArray(256)
             val waveSlice = FloatArray(8)
             try {
                 record.startRecording()
-                while (isActive && isRunning) {
+                runState = SourceRunState.ACTIVE
+                onStateChanged()
+                while (isActive && runState == SourceRunState.ACTIVE) {
                     val read = record.read(pcm, 0, pcm.size)
                     if (read > 3) {
                         var outIdx = 0
@@ -99,19 +112,29 @@ class AudioEntropyCollector(
                 }
             } catch (t: Throwable) {
                 lastError = t.localizedMessage ?: "Помилка запису аудіо"
+                runState = SourceRunState.ERROR
             } finally {
-                isRunning = false
+                if (runState != SourceRunState.ERROR) {
+                    runState = SourceRunState.IDLE
+                }
                 runCatching { record.stop() }
                 runCatching { record.release() }
+                onStateChanged()
             }
         }
         return true
     }
 
     fun stop() {
-        isRunning = false
+        val hadActive = runState != SourceRunState.IDLE
+        if (runState != SourceRunState.ERROR) {
+            runState = SourceRunState.IDLE
+        }
         job?.cancel()
         job = null
+        if (hadActive) {
+            onStateChanged()
+        }
     }
 
     @SuppressLint("MissingPermission")

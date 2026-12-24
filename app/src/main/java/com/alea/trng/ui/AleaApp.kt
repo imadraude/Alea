@@ -6,15 +6,22 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Bookmarks
+import androidx.compose.material.icons.filled.Dashboard
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Science
 import androidx.compose.material.icons.outlined.Bookmarks
 import androidx.compose.material.icons.outlined.Dashboard
 import androidx.compose.material.icons.outlined.History
@@ -23,6 +30,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarDefaults
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
@@ -31,10 +39,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.alea.trng.core.TrngEngine
@@ -57,17 +68,24 @@ import com.alea.trng.ui.screens.PresetsScreen
 import com.alea.trng.ui.screens.TableHubScreen
 import com.alea.trng.ui.screens.TeamsScreen
 import com.alea.trng.ui.screens.WheelScreen
+import com.alea.trng.ui.theme.AleaMotion
+import com.alea.trng.ui.theme.BrassBright
 import com.alea.trng.ui.theme.BrassGold
 import com.alea.trng.ui.theme.IvoryMuted
+import com.alea.trng.ui.theme.NavIndicatorFelt
 import com.alea.trng.ui.theme.TableFeltBorder
-import com.alea.trng.ui.theme.TableFeltElevated
 import com.alea.trng.ui.theme.TableFeltSurface
+import com.alea.trng.ui.theme.rememberReducedMotion
 
-private enum class MainTab(val title: String, val icon: ImageVector) {
-    TABLE("Стіл", Icons.Outlined.Dashboard),
-    PRESETS("Пресети", Icons.Outlined.Bookmarks),
-    LAB("Лабораторія", Icons.Outlined.Science),
-    HISTORY("Історія", Icons.Outlined.History)
+private enum class MainTab(
+    val title: String,
+    val icon: ImageVector,
+    val selectedIcon: ImageVector
+) {
+    TABLE("Стіл", Icons.Outlined.Dashboard, Icons.Filled.Dashboard),
+    PRESETS("Пресети", Icons.Outlined.Bookmarks, Icons.Filled.Bookmarks),
+    LAB("Ентропія", Icons.Outlined.Science, Icons.Filled.Science),
+    HISTORY("Історія", Icons.Outlined.History, Icons.Filled.History)
 }
 
 @Composable
@@ -77,20 +95,56 @@ fun AleaApp(
     hardwareManager: EntropyHardwareManager,
     haptics: HapticsHelper
 ) {
+    // Only lightweight state is collected at the root; high-frequency telemetry
+    // is observed locally inside TableHubScreen and EntropyLabScreen.
     val config by trng.config.collectAsStateWithLifecycle()
-    val telemetry by trng.telemetry.collectAsStateWithLifecycle()
     val hwStatus by hardwareManager.status.collectAsStateWithLifecycle()
     val history by storage.history.collectAsStateWithLifecycle()
     val presets by storage.presets.collectAsStateWithLifecycle()
     val hapticsEnabled by storage.hapticsEnabled.collectAsStateWithLifecycle()
 
-    var currentTab by remember { mutableStateOf(MainTab.TABLE) }
-    var activeTool by remember { mutableStateOf<ToolKind?>(null) }
-    var activePreset by remember { mutableStateOf<SavedPreset?>(null) }
+    val reducedMotion = rememberReducedMotion()
+    val stateHolder = rememberSaveableStateHolder()
+
+    var currentTabName by rememberSaveable { mutableStateOf(MainTab.TABLE.name) }
+    var activeToolName by rememberSaveable { mutableStateOf<String?>(null) }
+    var activePresetId by rememberSaveable { mutableStateOf<String?>(null) }
+    var decisionPresetId by rememberSaveable { mutableStateOf<String?>(null) }
+
+    val currentTab = remember(currentTabName) {
+        MainTab.entries.firstOrNull { it.name == currentTabName } ?: MainTab.TABLE
+    }
+    val activeTool = remember(activeToolName) {
+        activeToolName?.let { name -> ToolKind.entries.firstOrNull { it.name == name } }
+    }
+    val activePreset = remember(activePresetId, presets) {
+        activePresetId?.let { id -> presets.firstOrNull { it.id == id } }
+    }
+    val decisionInitialPreset = remember(decisionPresetId, presets) {
+        decisionPresetId?.let { id -> presets.firstOrNull { it.id == id } }
+    }
+
+    fun closeTool() {
+        haptics.tick()
+        activeToolName = null
+        activePresetId = null
+        decisionPresetId = null
+    }
+
+    fun openTool(tool: ToolKind, preset: SavedPreset? = null) {
+        haptics.tick()
+        if (tool == ToolKind.DECISION) {
+            decisionPresetId = preset?.id
+            activePresetId = null
+        } else {
+            activePresetId = preset?.id
+            decisionPresetId = null
+        }
+        activeToolName = tool.name
+    }
 
     BackHandler(enabled = activeTool != null) {
-        activeTool = null
-        activePreset = null
+        closeTool()
     }
 
     val recordHistory: (ToolKind, String, String) -> Unit = { tool, result, details ->
@@ -104,41 +158,47 @@ fun AleaApp(
 
     FeltBackdrop {
         Scaffold(
-            modifier = Modifier.windowInsetsPadding(WindowInsets.safeDrawing),
             containerColor = Color.Transparent,
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
             bottomBar = {
                 if (activeTool == null) {
                     Column {
-                        HorizontalDivider(thickness = 1.dp, color = TableFeltBorder)
+                        HorizontalDivider(thickness = 1.dp, color = TableFeltBorder.copy(alpha = 0.7f))
                         NavigationBar(
                             containerColor = TableFeltSurface,
-                            tonalElevation = 0.dp
+                            tonalElevation = 0.dp,
+                            windowInsets = NavigationBarDefaults.windowInsets
                         ) {
                             MainTab.entries.forEach { tab ->
                                 val selected = currentTab == tab
                                 NavigationBarItem(
                                     selected = selected,
-                                    onClick = { currentTab = tab },
+                                    onClick = {
+                                        if (currentTab != tab) {
+                                            haptics.tick()
+                                            currentTabName = tab.name
+                                        }
+                                    },
                                     icon = {
                                         Icon(
-                                            imageVector = tab.icon,
-                                            contentDescription = tab.title
+                                            imageVector = if (selected) tab.selectedIcon else tab.icon,
+                                            contentDescription = null
                                         )
                                     },
                                     label = {
                                         Text(
                                             text = tab.title,
                                             style = MaterialTheme.typography.labelSmall,
-                                            maxLines = 1
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                     },
                                     colors = NavigationBarItemDefaults.colors(
-                                        selectedIconColor = BrassGold,
-                                        selectedTextColor = BrassGold,
+                                        selectedIconColor = BrassBright,
+                                        selectedTextColor = BrassBright,
                                         unselectedIconColor = IvoryMuted,
                                         unselectedTextColor = IvoryMuted,
-                                        indicatorColor = TableFeltElevated
+                                        indicatorColor = NavIndicatorFelt
                                     )
                                 )
                             }
@@ -150,22 +210,50 @@ fun AleaApp(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
+                    .statusBarsPadding()
                     .padding(innerPadding)
+                    .let { if (activeTool != null) it.navigationBarsPadding() else it }
             ) {
                 val navKey: Any = activeTool ?: currentTab
                 AnimatedContent(
                     targetState = navKey,
                     transitionSpec = {
-                        (fadeIn(tween(220)) + scaleIn(initialScale = 0.98f, animationSpec = tween(220)))
-                            .togetherWith(fadeOut(tween(160)))
+                        if (reducedMotion) {
+                            fadeIn(tween(1)) togetherWith fadeOut(tween(1))
+                        } else {
+                            val enteringTool = targetState is ToolKind
+                            val leavingTool = initialState is ToolKind
+                            when {
+                                enteringTool && !leavingTool -> {
+                                    (fadeIn(tween(200, delayMillis = 55, easing = AleaMotion.FeltEase)) +
+                                        scaleIn(initialScale = 0.955f, animationSpec = tween(220, delayMillis = 45, easing = AleaMotion.FeltEase)))
+                                        .togetherWith(fadeOut(tween(90)) + scaleOut(targetScale = 1.02f, animationSpec = tween(100)))
+                                }
+                                !enteringTool && leavingTool -> {
+                                    (fadeIn(tween(190, delayMillis = 55, easing = AleaMotion.FeltEase)) +
+                                        scaleIn(initialScale = 1.02f, animationSpec = tween(200, delayMillis = 45, easing = AleaMotion.FeltEase)))
+                                        .togetherWith(fadeOut(tween(90)) + scaleOut(targetScale = 0.96f, animationSpec = tween(100)))
+                                }
+                                targetState is MainTab && initialState is MainTab -> {
+                                    val forward = targetState.ordinal > initialState.ordinal
+                                    val shift = if (forward) 36 else -36
+                                    (fadeIn(tween(180, delayMillis = 50, easing = AleaMotion.FeltEase)) +
+                                        slideInHorizontally(tween(210, delayMillis = 40, easing = AleaMotion.FeltEase)) { shift })
+                                        .togetherWith(
+                                            fadeOut(tween(85)) +
+                                                slideOutHorizontally(tween(110)) { -shift / 2 }
+                                        )
+                                }
+                                else -> {
+                                    fadeIn(tween(180, delayMillis = 50)) togetherWith fadeOut(tween(85))
+                                }
+                            }
+                        }
                     },
                     label = "rootNav"
                 ) { target ->
                     if (target is ToolKind) {
-                        val onBack = {
-                            activeTool = null
-                            activePreset = null
-                        }
+                        val onBack = ::closeTool
                         when (target) {
                             ToolKind.COIN -> CoinScreen(
                                 trng = trng,
@@ -209,6 +297,17 @@ fun AleaApp(
                                 trng = trng,
                                 haptics = haptics,
                                 presets = presets,
+                                initialPreset = decisionInitialPreset,
+                                onOpenInWheel = { items ->
+                                    val temp = SavedPreset(
+                                        id = "temp_wheel_${System.currentTimeMillis()}",
+                                        category = PresetCategory.WHEEL,
+                                        name = "З рішень",
+                                        items = items
+                                    )
+                                    storage.savePreset(temp)
+                                    openTool(ToolKind.WHEEL, temp)
+                                },
                                 onRecordHistory = recordHistory,
                                 onBack = onBack
                             )
@@ -230,51 +329,64 @@ fun AleaApp(
                             )
                         }
                     } else {
-                        when (target as MainTab) {
-                            MainTab.TABLE -> TableHubScreen(
-                                telemetry = telemetry,
-                                hardwareStatus = hwStatus,
-                                sourceLabel = trng.activeSourceLabel(),
-                                hapticsEnabled = hapticsEnabled,
-                                onToggleHaptics = { storage.setHapticsEnabled(!hapticsEnabled) },
-                                onOpenLab = { currentTab = MainTab.LAB },
-                                onSelectTool = { chosen ->
-                                    activePreset = null
-                                    activeTool = chosen
-                                }
-                            )
-                            MainTab.PRESETS -> PresetsScreen(
-                                presets = presets,
-                                onOpenPreset = { preset ->
-                                    activePreset = preset
-                                    activeTool = when (preset.category) {
-                                        PresetCategory.WHEEL -> ToolKind.WHEEL
-                                        PresetCategory.DICE -> ToolKind.DICE
-                                        PresetCategory.LIST -> ToolKind.TEAMS
+                        val tab = target as MainTab
+                        stateHolder.SaveableStateProvider(key = tab.name) {
+                            when (tab) {
+                                MainTab.TABLE -> TableHubScreen(
+                                    telemetryFlow = trng.telemetry,
+                                    config = config,
+                                    hardwareStatus = hwStatus,
+                                    lastHistory = history.firstOrNull(),
+                                    hapticsEnabled = hapticsEnabled,
+                                    onToggleHaptics = {
+                                        val next = !hapticsEnabled
+                                        storage.setHapticsEnabled(next)
+                                        if (next) haptics.snap()
+                                    },
+                                    onOpenLab = {
+                                        haptics.tick()
+                                        currentTabName = MainTab.LAB.name
+                                    },
+                                    onOpenHistory = {
+                                        haptics.tick()
+                                        currentTabName = MainTab.HISTORY.name
+                                    },
+                                    onSelectTool = { chosen -> openTool(chosen) }
+                                )
+                                MainTab.PRESETS -> PresetsScreen(
+                                    presets = presets,
+                                    haptics = haptics,
+                                    onOpenPreset = { preset, targetTool ->
+                                        val tool = targetTool ?: when (preset.category) {
+                                            PresetCategory.WHEEL -> ToolKind.WHEEL
+                                            PresetCategory.DICE -> ToolKind.DICE
+                                            PresetCategory.LIST -> ToolKind.TEAMS
+                                        }
+                                        openTool(tool, preset)
+                                    },
+                                    onSavePreset = { storage.savePreset(it) },
+                                    onDeletePreset = { storage.deletePreset(it) }
+                                )
+                                MainTab.LAB -> EntropyLabScreen(
+                                    trngEngine = trng,
+                                    config = config,
+                                    telemetryFlow = trng.telemetry,
+                                    hardwareStatus = hwStatus,
+                                    haptics = haptics,
+                                    onUpdateConfig = { nextCfg ->
+                                        storage.saveEntropyConfig(nextCfg)
+                                        hardwareManager.applyConfig(nextCfg)
                                     }
-                                },
-                                onSavePreset = { storage.savePreset(it) },
-                                onDeletePreset = { storage.deletePreset(it) }
-                            )
-                            MainTab.LAB -> EntropyLabScreen(
-                                trngEngine = trng,
-                                config = config,
-                                telemetry = telemetry,
-                                hardwareStatus = hwStatus,
-                                onUpdateConfig = { nextCfg ->
-                                    storage.saveEntropyConfig(nextCfg)
-                                    hardwareManager.applyConfig(nextCfg)
-                                }
-                            )
-                            MainTab.HISTORY -> HistoryScreen(
-                                history = history,
-                                onClearHistory = { storage.clearHistory() },
-                                onDeleteEntry = { storage.deleteHistoryEntry(it) },
-                                onOpenTool = { tool ->
-                                    activePreset = null
-                                    activeTool = tool
-                                }
-                            )
+                                )
+                                MainTab.HISTORY -> HistoryScreen(
+                                    history = history,
+                                    haptics = haptics,
+                                    onClearHistory = { storage.clearHistory() },
+                                    onDeleteEntry = { storage.deleteHistoryEntry(it) },
+                                    onRestoreEntry = { storage.restoreHistoryEntry(it) },
+                                    onOpenTool = { tool -> openTool(tool) }
+                                )
+                            }
                         }
                     }
                 }

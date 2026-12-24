@@ -19,6 +19,8 @@ data class EntropyTelemetry(
     val totalRawBits: Long = 0L,
     val totalDebiasedBits: Long = 0L,
     val bitsPerSecond: Int = 0,
+    val rawBitsPerSecond: Int = 0,
+    val debiasedBitsPerSecond: Int = 0,
     val sensorBytes: Long = 0L,
     val micBytes: Long = 0L,
     val cameraBytes: Long = 0L,
@@ -33,6 +35,8 @@ data class EntropyTelemetry(
         return totalRawBits == other.totalRawBits &&
             totalDebiasedBits == other.totalDebiasedBits &&
             bitsPerSecond == other.bitsPerSecond &&
+            rawBitsPerSecond == other.rawBitsPerSecond &&
+            debiasedBitsPerSecond == other.debiasedBitsPerSecond &&
             sensorBytes == other.sensorBytes &&
             micBytes == other.micBytes &&
             cameraBytes == other.cameraBytes &&
@@ -46,6 +50,8 @@ data class EntropyTelemetry(
         var result = totalRawBits.hashCode()
         result = 31 * result + totalDebiasedBits.hashCode()
         result = 31 * result + bitsPerSecond
+        result = 31 * result + rawBitsPerSecond
+        result = 31 * result + debiasedBitsPerSecond
         result = 31 * result + sensorBytes.hashCode()
         result = 31 * result + micBytes.hashCode()
         result = 31 * result + cameraBytes.hashCode()
@@ -65,8 +71,11 @@ data class EntropyStats(
     val monobitPassed: Boolean,
     val chiSquared: Double,
     val chiSquaredPassed: Boolean,
+    val chiSquaredApplicable: Boolean = true,
     val lag1Autocorrelation: Double,
     val runsCount: Int,
     val expectedRuns: Double,
+    val runsZScore: Double = 0.0,
+    val runsPassed: Boolean = false,
     val vonNeumannEfficiency: Double
 )

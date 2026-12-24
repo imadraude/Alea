@@ -1,11 +1,18 @@
 package com.alea.trng.ui.screens
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -15,13 +22,17 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.Remove
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -29,9 +40,8 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -39,30 +49,37 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.alea.trng.core.TrngEngine
 import com.alea.trng.data.HapticsHelper
 import com.alea.trng.data.ToolKind
+import com.alea.trng.ui.components.AleaSwitch
 import com.alea.trng.ui.components.BrassButton
 import com.alea.trng.ui.components.FeltCard
 import com.alea.trng.ui.components.TactileChip
 import com.alea.trng.ui.components.ToolTopBar
+import com.alea.trng.ui.components.aleaTextFieldColors
+import com.alea.trng.ui.components.copyToClipboard
+import com.alea.trng.ui.theme.AleaMotion
+import com.alea.trng.ui.theme.AmberWarn
 import com.alea.trng.ui.theme.BrassBright
 import com.alea.trng.ui.theme.BrassGold
 import com.alea.trng.ui.theme.CrimsonSuit
 import com.alea.trng.ui.theme.EmeraldPulse
 import com.alea.trng.ui.theme.IvoryInk
 import com.alea.trng.ui.theme.IvoryMuted
+import com.alea.trng.ui.theme.MonoReadoutMedium
 import com.alea.trng.ui.theme.TableFeltBorder
 import com.alea.trng.ui.theme.TableFeltDeep
 import com.alea.trng.ui.theme.TableFeltElevated
+import com.alea.trng.ui.theme.rememberReducedMotion
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -75,21 +92,38 @@ fun NumbersScreen(
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    @Suppress("DEPRECATION")
-    val clipboard = LocalClipboardManager.current
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val reducedMotion = rememberReducedMotion()
 
-    var minText by remember { mutableStateOf("1") }
-    var maxText by remember { mutableStateOf("100") }
-    var count by remember { mutableIntStateOf(1) }
-    var uniqueOnly by remember { mutableStateOf(true) }
-    var sorted by remember { mutableStateOf(false) }
+    var minText by rememberSaveable { mutableStateOf("1") }
+    var maxText by rememberSaveable { mutableStateOf("100") }
+    var count by rememberSaveable { mutableIntStateOf(1) }
+    var uniqueOnly by rememberSaveable { mutableStateOf(true) }
+    var sorted by rememberSaveable { mutableStateOf(false) }
     var results by remember { mutableStateOf<List<Int>>(emptyList()) }
+    var resultSeq by remember { mutableIntStateOf(0) }
     var isGenerating by remember { mutableStateOf(false) }
     var copiedBanner by remember { mutableStateOf(false) }
-    var errorMsg by remember { mutableStateOf<String?>(null) }
 
     val popScale = remember { Animatable(1f) }
+
+    val minVal = minText.trim().toIntOrNull()
+    val maxVal = maxText.trim().toIntOrNull()
+    val boundsValid = minVal != null && maxVal != null
+    val low = if (boundsValid) minOf(minVal!!, maxVal!!) else 1
+    val high = if (boundsValid) maxOf(minVal!!, maxVal!!) else 100
+    val span = if (boundsValid) (high.toLong() - low.toLong() + 1L) else 0L
+    val boundsSwapped = boundsValid && minVal!! > maxVal!!
+    val maxAllowedCount = if (uniqueOnly && boundsValid) {
+        span.coerceIn(1L, 50L).toInt()
+    } else 50
+
+    val validationError: String? = when {
+        minVal == null || maxVal == null -> "Введи коректні цілі числа для меж"
+        uniqueOnly && count.toLong() > span -> "У діапазоні $low..$high лише $span унікальних чисел"
+        else -> null
+    }
 
     LaunchedEffect(copiedBanner) {
         if (copiedBanner) {
@@ -98,36 +132,29 @@ fun NumbersScreen(
         }
     }
 
+    fun toggleSign(current: String): String {
+        val trimmed = current.trim()
+        return when {
+            trimmed.startsWith("-") -> trimmed.removePrefix("-")
+            trimmed.isEmpty() -> "-"
+            else -> "-$trimmed"
+        }
+    }
+
     fun generate() {
-        if (isGenerating) return
-        val min = minText.trim().toIntOrNull()
-        val max = maxText.trim().toIntOrNull()
-        if (min == null || max == null) {
-            errorMsg = "Введи коректні цілі числа для меж"
-            return
-        }
-        val low = minOf(min, max)
-        val high = maxOf(min, max)
-        val span = high.toLong() - low.toLong() + 1L
-        if (uniqueOnly && count.toLong() > span) {
-            errorMsg = "У діапазоні $low..$high лише $span унікальних чисел"
-            return
-        }
-        errorMsg = null
+        if (isGenerating || validationError != null) return
         copiedBanner = false
 
         scope.launch {
             isGenerating = true
-            // Rapid slot-machine roll-up across intermediate random samples (~300ms)
-            repeat(6) {
-                val preview = if (uniqueOnly) {
-                    trng.sampleUnique(low, high, count)
-                } else {
-                    List(count) { trng.nextIntRange(low, high) }
+            haptics.snap()
+
+            // Light odometer pause without hammering TRNG 300 times per click
+            if (!reducedMotion && count == 1) {
+                repeat(4) {
+                    results = listOf(trng.nextIntRange(low, high))
+                    delay(48)
                 }
-                results = if (sorted) preview.sorted() else preview
-                haptics.tick()
-                delay(50)
             }
 
             val raw = if (uniqueOnly) {
@@ -137,12 +164,13 @@ fun NumbersScreen(
             }
             val finalList = if (sorted) raw.sorted() else raw
             results = finalList
+            resultSeq++
             haptics.thud()
-            popScale.snapTo(1.12f)
-            popScale.animateTo(
-                1f,
-                animationSpec = spring(dampingRatio = 0.52f, stiffness = Spring.StiffnessMedium)
-            )
+            if (!reducedMotion) {
+                popScale.snapTo(1.1f)
+                popScale.animateTo(1f, animationSpec = AleaMotion.PopSpring)
+            }
+
             val textResult = finalList.joinToString(", ")
             onRecordHistory(
                 ToolKind.NUMBERS,
@@ -162,10 +190,11 @@ fun NumbersScreen(
                 if (results.isNotEmpty()) {
                     IconButton(
                         onClick = {
-                            clipboard.setText(AnnotatedString(results.joinToString(", ")))
+                            copyToClipboard(context, "Числа", results.joinToString(", "))
                             copiedBanner = true
                             haptics.tick()
-                        }
+                        },
+                        modifier = Modifier.size(48.dp)
                     ) {
                         Icon(
                             imageVector = if (copiedBanner) Icons.Outlined.Check else Icons.Outlined.ContentCopy,
@@ -191,17 +220,17 @@ fun NumbersScreen(
                 TactileChip(
                     text = "1–10",
                     selected = minText == "1" && maxText == "10" && count == 1,
-                    onClick = { minText = "1"; maxText = "10"; count = 1 }
+                    onClick = { minText = "1"; maxText = "10"; count = 1; haptics.tick() }
                 )
                 TactileChip(
                     text = "1–100",
                     selected = minText == "1" && maxText == "100" && count == 1,
-                    onClick = { minText = "1"; maxText = "100"; count = 1 }
+                    onClick = { minText = "1"; maxText = "100"; count = 1; haptics.tick() }
                 )
                 TactileChip(
-                    text = "1–1000",
-                    selected = minText == "1" && maxText == "1000" && count == 1,
-                    onClick = { minText = "1"; maxText = "1000"; count = 1 }
+                    text = "−50…50",
+                    selected = minText == "-50" && maxText == "50" && count == 1,
+                    onClick = { minText = "-50"; maxText = "50"; count = 1; haptics.tick() }
                 )
                 TactileChip(
                     text = "Лото 6 із 45",
@@ -212,6 +241,7 @@ fun NumbersScreen(
                         count = 6
                         uniqueOnly = true
                         sorted = true
+                        haptics.tick()
                     }
                 )
             }
@@ -238,17 +268,38 @@ fun NumbersScreen(
                             )
                         }
                         results.size == 1 -> {
-                            Text(
-                                text = results.first().toString(),
-                                style = MaterialTheme.typography.displayLarge,
-                                color = if (isGenerating) IvoryMuted else BrassBright,
-                                modifier = Modifier.graphicsLayer {
-                                    scaleX = popScale.value
-                                    scaleY = popScale.value
-                                }
-                            )
+                            AnimatedContent(
+                                targetState = results.first(),
+                                transitionSpec = {
+                                    (slideInVertically(tween(150)) { it / 2 } + fadeIn(tween(150)))
+                                        .togetherWith(slideOutVertically(tween(90)) { -it / 2 } + fadeOut(tween(90)))
+                                },
+                                label = "singleNumber"
+                            ) { num ->
+                                Text(
+                                    text = num.toString(),
+                                    style = MaterialTheme.typography.displayLarge,
+                                    color = if (isGenerating) IvoryMuted else BrassBright,
+                                    modifier = Modifier.graphicsLayer {
+                                        scaleX = popScale.value
+                                        scaleY = popScale.value
+                                    }
+                                )
+                            }
                         }
                         else -> {
+                            var visibleBalls by remember(resultSeq) { mutableIntStateOf(0) }
+                            LaunchedEffect(resultSeq) {
+                                if (reducedMotion || results.size > 16) {
+                                    visibleBalls = results.size
+                                } else {
+                                    visibleBalls = 0
+                                    for (i in 1..results.size) {
+                                        visibleBalls = i
+                                        delay(42)
+                                    }
+                                }
+                            }
                             FlowRow(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -257,21 +308,27 @@ fun NumbersScreen(
                                     scaleY = popScale.value
                                 }
                             ) {
-                                results.forEach { n ->
-                                    Surface(
-                                        shape = RoundedCornerShape(10.dp),
-                                        color = TableFeltDeep,
-                                        border = BorderStroke(
-                                            1.dp,
-                                            if (isGenerating) TableFeltBorder else BrassGold.copy(alpha = 0.6f)
-                                        )
+                                results.forEachIndexed { idx, n ->
+                                    AnimatedVisibility(
+                                        visible = idx < visibleBalls,
+                                        enter = fadeIn(tween(130)) + scaleIn(initialScale = 0.65f, animationSpec = AleaMotion.PopSpring)
                                     ) {
-                                        Text(
-                                            text = n.toString(),
-                                            style = MaterialTheme.typography.titleMedium,
-                                            color = if (isGenerating) IvoryMuted else BrassBright,
-                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                                        )
+                                        Surface(
+                                            shape = if (uniqueOnly && results.size <= 12) CircleShape else RoundedCornerShape(10.dp),
+                                            color = TableFeltDeep,
+                                            border = BorderStroke(1.dp, BrassGold.copy(alpha = 0.65f))
+                                        ) {
+                                            Box(
+                                                modifier = Modifier.padding(horizontal = 13.dp, vertical = 8.dp),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Text(
+                                                    text = n.toString(),
+                                                    style = MonoReadoutMedium.copy(fontSize = MaterialTheme.typography.titleMedium.fontSize),
+                                                    color = BrassBright
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -302,7 +359,14 @@ fun NumbersScreen(
                             value = minText,
                             onValueChange = { minText = it },
                             label = { Text("Від") },
+                            isError = minVal == null,
+                            colors = aleaTextFieldColors(),
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            trailingIcon = {
+                                TextButton(onClick = { minText = toggleSign(minText) }) {
+                                    Text("±", color = BrassGold)
+                                }
+                            },
                             singleLine = true,
                             modifier = Modifier.weight(1f)
                         )
@@ -310,24 +374,62 @@ fun NumbersScreen(
                             value = maxText,
                             onValueChange = { maxText = it },
                             label = { Text("До") },
+                            isError = maxVal == null,
+                            colors = aleaTextFieldColors(),
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            trailingIcon = {
+                                TextButton(onClick = { maxText = toggleSign(maxText) }) {
+                                    Text("±", color = BrassGold)
+                                }
+                            },
                             singleLine = true,
                             modifier = Modifier.weight(1f)
+                        )
+                    }
+
+                    AnimatedVisibility(visible = boundsSwapped) {
+                        Text(
+                            text = "Межі буде автоматично впорядковано: $low…$high",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = AmberWarn
                         )
                     }
 
                     Column {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text("Кількість чисел", style = MaterialTheme.typography.bodyLarge, color = IvoryInk)
-                            Text(count.toString(), style = MaterialTheme.typography.titleMedium, color = BrassGold)
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                IconButton(
+                                    onClick = { if (count > 1) { count--; haptics.tick() } },
+                                    enabled = count > 1,
+                                    modifier = Modifier.size(48.dp)
+                                ) {
+                                    Icon(Icons.Outlined.Remove, "Менше", tint = if (count > 1) IvoryInk else IvoryMuted.copy(alpha = 0.35f))
+                                }
+                                Text(
+                                    text = count.toString(),
+                                    style = MonoReadoutMedium,
+                                    color = BrassBright,
+                                    modifier = Modifier.padding(horizontal = 4.dp)
+                                )
+                                IconButton(
+                                    onClick = { if (count < maxAllowedCount) { count++; haptics.tick() } },
+                                    enabled = count < maxAllowedCount,
+                                    modifier = Modifier.size(48.dp)
+                                ) {
+                                    Icon(Icons.Outlined.Add, "Більше", tint = if (count < maxAllowedCount) BrassGold else IvoryMuted.copy(alpha = 0.35f))
+                                }
+                            }
                         }
                         Slider(
-                            value = count.toFloat(),
-                            onValueChange = { count = it.toInt().coerceIn(1, 50) },
-                            valueRange = 1f..50f,
+                            value = count.coerceIn(1, maxAllowedCount).toFloat(),
+                            onValueChange = { count = it.toInt().coerceIn(1, maxAllowedCount) },
+                            valueRange = 1f..maxAllowedCount.toFloat().coerceAtLeast(1f),
+                            enabled = maxAllowedCount > 1,
                             colors = SliderDefaults.colors(
                                 thumbColor = BrassGold,
                                 activeTrackColor = BrassGold,
@@ -342,16 +444,14 @@ fun NumbersScreen(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text("Без повторень", style = MaterialTheme.typography.bodyLarge, color = IvoryInk)
-                        Switch(
+                        AleaSwitch(
                             checked = uniqueOnly,
-                            onCheckedChange = { uniqueOnly = it },
-                            colors = SwitchDefaults.colors(
-                                checkedThumbColor = TableFeltDeep,
-                                checkedTrackColor = BrassGold,
-                                uncheckedThumbColor = IvoryMuted,
-                                uncheckedTrackColor = TableFeltDeep,
-                                uncheckedBorderColor = TableFeltBorder
-                            )
+                            onCheckedChange = {
+                                uniqueOnly = it
+                                if (it && boundsValid && count > maxAllowedCount) {
+                                    count = span.coerceIn(1L, 50L).toInt()
+                                }
+                            }
                         )
                     }
 
@@ -361,24 +461,17 @@ fun NumbersScreen(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text("Відсортувати за зростанням", style = MaterialTheme.typography.bodyLarge, color = IvoryInk)
-                        Switch(
+                        AleaSwitch(
                             checked = sorted,
-                            onCheckedChange = { sorted = it },
-                            colors = SwitchDefaults.colors(
-                                checkedThumbColor = TableFeltDeep,
-                                checkedTrackColor = BrassGold,
-                                uncheckedThumbColor = IvoryMuted,
-                                uncheckedTrackColor = TableFeltDeep,
-                                uncheckedBorderColor = TableFeltBorder
-                            )
+                            onCheckedChange = { sorted = it }
                         )
                     }
                 }
             }
 
-            if (errorMsg != null) {
+            if (validationError != null) {
                 Text(
-                    text = errorMsg.orEmpty(),
+                    text = validationError,
                     style = MaterialTheme.typography.bodyMedium,
                     color = CrimsonSuit
                 )
@@ -387,7 +480,7 @@ fun NumbersScreen(
             BrassButton(
                 text = if (count == 1) "Згенерувати число" else "Згенерувати ($count)",
                 onClick = ::generate,
-                enabled = !isGenerating,
+                enabled = !isGenerating && validationError == null,
                 modifier = Modifier.fillMaxWidth()
             )
             Spacer(Modifier.height(4.dp))

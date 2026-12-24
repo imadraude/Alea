@@ -1,96 +1,135 @@
 package com.alea.trng.ui.screens
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.net.Uri
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import kotlinx.coroutines.delay
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.HelpOutline
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.TouchApp
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.alea.trng.core.EntropyConfig
+import com.alea.trng.core.EntropySource
 import com.alea.trng.core.EntropyStatistics
 import com.alea.trng.core.EntropyStats
 import com.alea.trng.core.EntropyTelemetry
 import com.alea.trng.core.TrngEngine
+import com.alea.trng.data.HapticsHelper
 import com.alea.trng.hardware.HardwareStatus
+import com.alea.trng.hardware.SourceRunState
+import com.alea.trng.ui.components.AleaSegmentedBar
+import com.alea.trng.ui.components.AleaSwitch
 import com.alea.trng.ui.components.BrassButton
 import com.alea.trng.ui.components.FeltCard
 import com.alea.trng.ui.components.FeltOutlineButton
-import com.alea.trng.ui.components.TactileChip
 import com.alea.trng.ui.components.formatCompactBits
+import com.alea.trng.ui.components.formatUk
 import com.alea.trng.ui.theme.AmberWarn
+import com.alea.trng.ui.theme.BrassBright
 import com.alea.trng.ui.theme.BrassGold
 import com.alea.trng.ui.theme.CrimsonSuit
 import com.alea.trng.ui.theme.EmeraldPulse
 import com.alea.trng.ui.theme.IvoryInk
 import com.alea.trng.ui.theme.IvoryMuted
+import com.alea.trng.ui.theme.MonoReadoutMedium
+import com.alea.trng.ui.theme.MonoReadoutSmall
 import com.alea.trng.ui.theme.TableFeltBorder
 import com.alea.trng.ui.theme.TableFeltDeep
 import com.alea.trng.ui.theme.TableFeltElevated
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlin.math.abs
 
 @Composable
 fun EntropyLabScreen(
     trngEngine: TrngEngine,
     config: EntropyConfig,
-    telemetry: EntropyTelemetry,
+    telemetryFlow: StateFlow<EntropyTelemetry>,
     hardwareStatus: HardwareStatus,
+    haptics: HapticsHelper,
     onUpdateConfig: (EntropyConfig) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    var showRawBitmap by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val telemetry by telemetryFlow.collectAsStateWithLifecycle()
+
+    var showRawBitmap by rememberSaveable { mutableStateOf(false) }
     var testSampleBytes by remember { mutableStateOf(ByteArray(0)) }
     var stats by remember { mutableStateOf(EntropyStatistics.analyze(ByteArray(0))) }
-    var exportStatus by remember { mutableStateOf<String?>(null) }
+    var exportSuccess by remember { mutableStateOf<String?>(null) }
+    var exportError by remember { mutableStateOf<String?>(null) }
+    var isExporting by remember { mutableStateOf(false) }
+    var permissionDeniedHint by remember { mutableStateOf<String?>(null) }
+    var showStatsHelp by rememberSaveable { mutableStateOf(false) }
 
     fun refreshStats() {
         val sample = if (showRawBitmap) {
             telemetry.recentRawBytes
         } else {
-            val out = trngEngine.nextBytes(2048)
-            out
+            trngEngine.nextBytes(2048)
         }
         testSampleBytes = sample
         stats = EntropyStatistics.analyze(sample, telemetry.vonNeumannEfficiency)
@@ -106,11 +145,25 @@ fun EntropyLabScreen(
         }
     }
 
+    fun openAppSettings() {
+        runCatching {
+            val intent = Intent(
+                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.fromParts("package", context.packageName, null)
+            )
+            context.startActivity(intent)
+        }
+    }
+
     val micPermLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
         if (granted) {
+            permissionDeniedHint = null
             onUpdateConfig(config.copy(useMicrophone = true))
+        } else {
+            permissionDeniedHint = "Доступ до мікрофона відхилено. Надай дозвіл у налаштуваннях застосунку."
+            haptics.error()
         }
     }
 
@@ -118,7 +171,11 @@ fun EntropyLabScreen(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
         if (granted) {
+            permissionDeniedHint = null
             onUpdateConfig(config.copy(useCamera = true))
+        } else {
+            permissionDeniedHint = "Доступ до камери відхилено. Надай дозвіл у налаштуваннях застосунку."
+            haptics.error()
         }
     }
 
@@ -126,18 +183,31 @@ fun EntropyLabScreen(
         ActivityResultContracts.CreateDocument("application/octet-stream")
     ) { uri ->
         if (uri != null) {
-            runCatching {
-                val payload = trngEngine.nextBytes(65536)
-                context.contentResolver.openOutputStream(uri)?.use { out ->
-                    out.write(payload)
+            exportSuccess = null
+            exportError = null
+            isExporting = true
+            scope.launch {
+                val result = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val payload = trngEngine.nextBytes(65536)
+                        context.contentResolver.openOutputStream(uri)?.use { out ->
+                            out.write(payload)
+                        } ?: error("Не вдалося відкрити потік запису")
+                    }
                 }
-            }.onSuccess {
-                exportStatus = "Збережено 64 КБ справжнього TRNG-потоку"
-            }.onFailure {
-                exportStatus = "Не вдалося записати файл: ${it.localizedMessage}"
+                isExporting = false
+                result.onSuccess {
+                    exportSuccess = "Збережено 64 КБ справжнього TRNG-потоку"
+                    haptics.snap()
+                }.onFailure {
+                    exportError = "Не вдалося записати файл: ${it.localizedMessage ?: "невідома помилка"}"
+                    haptics.error()
+                }
             }
         }
     }
+
+    val allSourcesOff = !config.useSensors && !config.useMicrophone && !config.useCamera && !config.useHardwareOsRng
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -163,7 +233,7 @@ fun EntropyLabScreen(
             FeltCard(brassAccent = true) {
                 Column(
                     modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     SourceToggleRow(
                         title = "Датчики руху",
@@ -173,20 +243,19 @@ fun EntropyLabScreen(
                             "Акселерометр, гіроскоп, магнітометр"
                         },
                         checked = config.useSensors,
-                        isLiveActive = hardwareStatus.sensorsActive,
-                        hasError = false,
+                        runState = if (hardwareStatus.sensorsActive) SourceRunState.ACTIVE else SourceRunState.IDLE,
                         onCheckedChange = { onUpdateConfig(config.copy(useSensors = it)) }
                     )
                     SourceToggleRow(
                         title = "Мікрофон (UNPROCESSED)",
-                        subtitle = hardwareStatus.micError ?: if (hardwareStatus.micActive) {
-                            "Активно • ${telemetry.micBytes} байт теплового та акустичного шуму"
-                        } else {
-                            "Використовує молодші біти сирого PCM"
+                        subtitle = hardwareStatus.micError ?: when (hardwareStatus.micState) {
+                            SourceRunState.STARTING -> "Запуск аудіопотоку…"
+                            SourceRunState.ACTIVE -> "Активно • ${telemetry.micBytes} байт сирого PCM"
+                            SourceRunState.ERROR -> "Помилка мікрофона"
+                            SourceRunState.IDLE -> "Молодші біти теплового та акустичного шуму"
                         },
                         checked = config.useMicrophone,
-                        isLiveActive = hardwareStatus.micActive,
-                        hasError = hardwareStatus.micError != null,
+                        runState = hardwareStatus.micState,
                         onCheckedChange = { want ->
                             if (want) {
                                 val granted = ContextCompat.checkSelfPermission(
@@ -194,6 +263,7 @@ fun EntropyLabScreen(
                                     Manifest.permission.RECORD_AUDIO
                                 ) == PackageManager.PERMISSION_GRANTED
                                 if (granted) {
+                                    permissionDeniedHint = null
                                     onUpdateConfig(config.copy(useMicrophone = true))
                                 } else {
                                     micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
@@ -205,14 +275,14 @@ fun EntropyLabScreen(
                     )
                     SourceToggleRow(
                         title = "Шум камери (Camera2)",
-                        subtitle = hardwareStatus.cameraError ?: if (hardwareStatus.cameraActive) {
-                            "Активно • ${telemetry.cameraBytes} байт • прикрий об'єктив для темного шуму"
-                        } else {
-                            "Дробовий і тепловий шум CMOS-матриці"
+                        subtitle = hardwareStatus.cameraError ?: when (hardwareStatus.cameraState) {
+                            SourceRunState.STARTING -> "Відкриття сенсора камери…"
+                            SourceRunState.ACTIVE -> "Активно • ${telemetry.cameraBytes} байт • прикрий об'єктив"
+                            SourceRunState.ERROR -> "Помилка камери"
+                            SourceRunState.IDLE -> "Дробовий і тепловий шум CMOS-матриці"
                         },
                         checked = config.useCamera,
-                        isLiveActive = hardwareStatus.cameraActive,
-                        hasError = hardwareStatus.cameraError != null,
+                        runState = hardwareStatus.cameraState,
                         onCheckedChange = { want ->
                             if (want) {
                                 val granted = ContextCompat.checkSelfPermission(
@@ -220,6 +290,7 @@ fun EntropyLabScreen(
                                     Manifest.permission.CAMERA
                                 ) == PackageManager.PERMISSION_GRANTED
                                 if (granted) {
+                                    permissionDeniedHint = null
                                     onUpdateConfig(config.copy(useCamera = true))
                                 } else {
                                     camPermLauncher.launch(Manifest.permission.CAMERA)
@@ -231,24 +302,62 @@ fun EntropyLabScreen(
                     )
                     SourceToggleRow(
                         title = "Апаратний TRNG процесора",
-                        subtitle = "Підмішує SecureRandom ядра (можна вимкнути для чистого тесту сенсорів)",
+                        subtitle = "Підмішує SecureRandom ядра (вимкни для чистого тесту сенсорів)",
                         checked = config.useHardwareOsRng,
-                        isLiveActive = config.useHardwareOsRng,
-                        hasError = false,
+                        runState = if (config.useHardwareOsRng) SourceRunState.ACTIVE else SourceRunState.IDLE,
                         onCheckedChange = { onUpdateConfig(config.copy(useHardwareOsRng = it)) }
                     )
                     SourceToggleRow(
                         title = "Екстрактор фон Неймана",
                         subtitle = "Пара 01→0, 10→1 • ефективність ${
-                            String.format("%.1f%%", telemetry.vonNeumannEfficiency * 100.0)
+                            formatUk("%.1f%%", telemetry.vonNeumannEfficiency * 100.0)
                         }",
                         checked = config.useVonNeumann,
-                        isLiveActive = config.useVonNeumann,
-                        hasError = false,
+                        runState = if (config.useVonNeumann) SourceRunState.ACTIVE else SourceRunState.IDLE,
                         onCheckedChange = { onUpdateConfig(config.copy(useVonNeumann = it)) }
                     )
+
+                    AnimatedVisibility(visible = allSourcesOff) {
+                        Text(
+                            text = "Усі фізичні джерела вимкнено. Пул працює лише на внутрішньому стані SHA-256 — увімкни хоча б одне джерело.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = AmberWarn
+                        )
+                    }
+
+                    AnimatedVisibility(visible = permissionDeniedHint != null) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = permissionDeniedHint.orEmpty(),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = CrimsonSuit,
+                                modifier = Modifier.weight(1f)
+                            )
+                            TextButton(onClick = ::openAppSettings) {
+                                Text("Налаштування", color = BrassBright)
+                            }
+                        }
+                    }
                 }
             }
+        }
+
+        // Interactive entropy touch collector
+        item {
+            EntropyTouchPad(
+                onFeedBytes = { raw, wave ->
+                    trngEngine.feedPhysicalEntropy(
+                        source = EntropySource.SENSORS,
+                        rawBytes = raw,
+                        waveformSamples = wave
+                    )
+                },
+                onPulse = { haptics.tick() }
+            )
         }
 
         // Live oscilloscope
@@ -266,10 +375,10 @@ fun EntropyLabScreen(
                             color = IvoryInk
                         )
                         Text(
-                            text = "Сирих: ${formatCompactBits(telemetry.totalRawBits)} → ${
+                            text = "${formatCompactBits(telemetry.totalRawBits)} → ${
                                 formatCompactBits(telemetry.totalDebiasedBits)
                             }",
-                            style = MaterialTheme.typography.labelSmall,
+                            style = MonoReadoutSmall,
                             color = BrassGold
                         )
                     }
@@ -278,47 +387,40 @@ fun EntropyLabScreen(
                         waveform = telemetry.recentWaveform,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(82.dp)
+                            .height(88.dp)
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = "Потік: ${telemetry.rawBitsPerSecond} біт/с сир. → ${telemetry.debiasedBitsPerSecond} біт/с після екстрактора",
+                        style = MonoReadoutSmall,
+                        color = IvoryMuted
                     )
                 }
             }
         }
 
-        // Entropy bitmap (Raw vs Whitened)
+        // Entropy bitmap (Raw vs Whitened) — exact 2:1 aspect ratio for 64×32 pixels
         item {
             FeltCard {
                 Column(modifier = Modifier.padding(14.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "Бітмап ентропії (64×32)",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = IvoryInk
-                        )
-                    }
+                    Text(
+                        text = "Бітмап ентропії (64×32)",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = IvoryInk
+                    )
                     Spacer(Modifier.height(8.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TactileChip(
-                            text = "Оброблений вихід",
-                            selected = !showRawBitmap,
-                            onClick = { showRawBitmap = false }
-                        )
-                        TactileChip(
-                            text = "Сирий шум",
-                            selected = showRawBitmap,
-                            onClick = { showRawBitmap = true }
-                        )
-                    }
+                    AleaSegmentedBar(
+                        options = listOf("Оброблений вихід", "Сирий шум"),
+                        selectedIndex = if (showRawBitmap) 1 else 0,
+                        onSelect = { showRawBitmap = (it == 1) }
+                    )
                     Spacer(Modifier.height(10.dp))
                     val bitmapBytes = if (showRawBitmap) telemetry.recentRawBytes else testSampleBytes
                     EntropyBitmapGrid(
                         bytes = bitmapBytes,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(136.dp)
+                            .aspectRatio(2f)
                     )
                 }
             }
@@ -336,21 +438,52 @@ fun EntropyLabScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            text = "Статистичні тести",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = IvoryInk
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = "Статистичні тести",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = IvoryInk
+                            )
+                            IconButton(
+                                onClick = { showStatsHelp = !showStatsHelp },
+                                modifier = Modifier.size(40.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.HelpOutline,
+                                    contentDescription = "Пояснення тестів",
+                                    tint = if (showStatsHelp) BrassBright else IvoryMuted,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
+                        }
                         FeltOutlineButton(
-                            text = "Оновити тест",
-                            onClick = { refreshStats() },
+                            text = "Оновити",
+                            onClick = {
+                                haptics.tick()
+                                refreshStats()
+                            },
                             leadingIcon = { Icon(Icons.Outlined.Refresh, contentDescription = null) }
+                        )
+                    }
+
+                    AnimatedVisibility(visible = showStatsHelp) {
+                        Text(
+                            text = "Шеннон — щільність інформації (максимум 8,00 біт/байт). " +
+                                "Монобіт (Z) — баланс 0 і 1 (норма < 2,58 при 99% довіри). " +
+                                "χ² — рівномірність усіх 256 байтів (потрібно ≥ 256 байт). " +
+                                "Автокореляція — відсутність залежності між сусідніми бітами. " +
+                                "Серії (Runs) — перевіряє, чи чергуються 0 та 1 не надто часто й не надто рідко.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = IvoryMuted
                         )
                     }
 
                     if (stats.sampleCount < 64) {
                         Text(
-                            text = "Замало сирих даних у буфері для обраного режиму (${stats.sampleCount} байт). Потрясіть телефон або натисніть «Оновити тест».",
+                            text = "Замало сирих даних у буфері для обраного режиму (${stats.sampleCount} байт). Потрясіть телефон, проведіть пальцем по зоні вище або натисніть «Оновити».",
                             style = MaterialTheme.typography.bodyMedium,
                             color = AmberWarn
                         )
@@ -361,20 +494,150 @@ fun EntropyLabScreen(
             }
         }
 
-        // Export .bin
+        // Export .bin on IO dispatcher
         item {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 BrassButton(
-                    text = "Експортувати 64 КБ у .bin",
+                    text = if (isExporting) "Генерація 64 КБ…" else "Експортувати 64 КБ у .bin",
                     onClick = { exportLauncher.launch("alea_trng_64kb.bin") },
+                    enabled = !isExporting,
                     modifier = Modifier.fillMaxWidth(),
-                    leadingIcon = { Icon(Icons.Outlined.Download, contentDescription = null) }
+                    leadingIcon = {
+                        if (isExporting) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp,
+                                color = TableFeltDeep
+                            )
+                        } else {
+                            Icon(Icons.Outlined.Download, contentDescription = null)
+                        }
+                    }
                 )
-                if (exportStatus != null) {
+                if (exportSuccess != null) {
                     Text(
-                        text = exportStatus.orEmpty(),
+                        text = exportSuccess.orEmpty(),
                         style = MaterialTheme.typography.bodyMedium,
                         color = EmeraldPulse
+                    )
+                }
+                if (exportError != null) {
+                    Text(
+                        text = exportError.orEmpty(),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = CrimsonSuit
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun EntropyTouchPad(
+    onFeedBytes: (ByteArray, FloatArray) -> Unit,
+    onPulse: () -> Unit
+) {
+    val trail = remember { mutableStateListOf<Offset>() }
+    var strokesCollected by remember { mutableIntStateOf(0) }
+
+    FeltCard {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.TouchApp,
+                        contentDescription = null,
+                        tint = BrassGold,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = "Сплеск ентропії дотиком",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = IvoryInk
+                    )
+                }
+                if (strokesCollected > 0) {
+                    Text(
+                        text = "+$strokesCollected порцій",
+                        style = MonoReadoutSmall,
+                        color = EmeraldPulse
+                    )
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(74.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(TableFeltDeep)
+                    .pointerInput(Unit) {
+                        var lastFeedNs = 0L
+                        detectDragGestures(
+                            onDragStart = { start ->
+                                trail.clear()
+                                trail.add(start)
+                                onPulse()
+                            },
+                            onDrag = { change, _ ->
+                                val pos = change.position
+                                trail.add(pos)
+                                if (trail.size > 26) trail.removeAt(0)
+                                val nowNs = System.nanoTime()
+                                if (nowNs - lastFeedNs >= 18_000_000L) {
+                                    lastFeedNs = nowNs
+                                    val xi = pos.x.toBits()
+                                    val yi = pos.y.toBits()
+                                    val bytes = byteArrayOf(
+                                        (xi and 0xFF).toByte(),
+                                        ((xi ushr 8) and 0xFF).toByte(),
+                                        (yi and 0xFF).toByte(),
+                                        ((yi ushr 8) and 0xFF).toByte(),
+                                        (nowNs and 0xFFL).toByte(),
+                                        ((nowNs ushr 8) and 0xFFL).toByte()
+                                    )
+                                    val nx = ((pos.x / size.width.coerceAtLeast(1)) * 2f - 1f).coerceIn(-1f, 1f)
+                                    val ny = ((pos.y / size.height.coerceAtLeast(1)) * 2f - 1f).coerceIn(-1f, 1f)
+                                    onFeedBytes(bytes, floatArrayOf(nx, ny))
+                                    strokesCollected++
+                                }
+                            },
+                            onDragEnd = { trail.clear() },
+                            onDragCancel = { trail.clear() }
+                        )
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    if (trail.size >= 2) {
+                        val p = Path().apply {
+                            moveTo(trail[0].x, trail[0].y)
+                            for (i in 1 until trail.size) {
+                                lineTo(trail[i].x, trail[i].y)
+                            }
+                        }
+                        drawPath(
+                            path = p,
+                            brush = Brush.linearGradient(listOf(EmeraldPulse.copy(alpha = 0.2f), BrassBright)),
+                            style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round)
+                        )
+                        val tip = trail.last()
+                        drawCircle(color = BrassBright, radius = 5.dp.toPx(), center = tip)
+                    }
+                }
+                if (trail.isEmpty()) {
+                    Text(
+                        text = "Проведи пальцем, щоб підмішати шум дотиків у пул",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = IvoryMuted.copy(alpha = 0.78f)
                     )
                 }
             }
@@ -387,8 +650,7 @@ private fun SourceToggleRow(
     title: String,
     subtitle: String,
     checked: Boolean,
-    isLiveActive: Boolean,
-    hasError: Boolean,
+    runState: SourceRunState,
     onCheckedChange: (Boolean) -> Unit
 ) {
     Row(
@@ -401,18 +663,26 @@ private fun SourceToggleRow(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(7.dp)
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(8.dp)
-                        .clip(CircleShape)
-                        .background(
-                            when {
-                                hasError -> CrimsonSuit
-                                isLiveActive -> EmeraldPulse
-                                else -> IvoryMuted.copy(alpha = 0.45f)
-                            }
-                        )
-                )
+                if (runState == SourceRunState.STARTING) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(10.dp),
+                        strokeWidth = 1.6.dp,
+                        color = AmberWarn
+                    )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(
+                                when (runState) {
+                                    SourceRunState.ERROR -> CrimsonSuit
+                                    SourceRunState.ACTIVE -> EmeraldPulse
+                                    else -> IvoryMuted.copy(alpha = 0.45f)
+                                }
+                            )
+                    )
+                }
                 Text(
                     text = title,
                     style = MaterialTheme.typography.titleMedium,
@@ -422,19 +692,12 @@ private fun SourceToggleRow(
             Text(
                 text = subtitle,
                 style = MaterialTheme.typography.bodyMedium,
-                color = if (hasError) CrimsonSuit else IvoryMuted
+                color = if (runState == SourceRunState.ERROR) CrimsonSuit else IvoryMuted
             )
         }
-        Switch(
+        AleaSwitch(
             checked = checked,
-            onCheckedChange = onCheckedChange,
-            colors = SwitchDefaults.colors(
-                checkedThumbColor = TableFeltDeep,
-                checkedTrackColor = BrassGold,
-                uncheckedThumbColor = IvoryMuted,
-                uncheckedTrackColor = TableFeltDeep,
-                uncheckedBorderColor = TableFeltBorder
-            )
+            onCheckedChange = onCheckedChange
         )
     }
 }
@@ -451,59 +714,84 @@ private fun NoiseOscilloscope(
     ) {
         val midY = size.height / 2f
         drawLine(
-            color = TableFeltBorder,
+            color = TableFeltBorder.copy(alpha = 0.65f),
             start = Offset(0f, midY),
             end = Offset(size.width, midY),
             strokeWidth = 1.dp.toPx()
         )
-        if (waveform.isEmpty()) return@Canvas
+        if (waveform.size < 2) return@Canvas
         val path = Path()
-        val step = size.width / maxOf(1, waveform.size - 1)
+        val fillPath = Path()
+        val step = size.width / (waveform.size - 1)
         for (i in waveform.indices) {
             val x = i * step
             val y = midY - waveform[i].coerceIn(-1f, 1f) * (size.height * 0.42f)
-            if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+            if (i == 0) {
+                path.moveTo(x, y)
+                fillPath.moveTo(x, midY)
+                fillPath.lineTo(x, y)
+            } else {
+                path.lineTo(x, y)
+                fillPath.lineTo(x, y)
+            }
         }
+        fillPath.lineTo(size.width, midY)
+        fillPath.close()
+
+        drawPath(
+            path = fillPath,
+            brush = Brush.horizontalGradient(listOf(Color.Transparent, EmeraldPulse.copy(alpha = 0.18f)))
+        )
         drawPath(
             path = path,
-            color = EmeraldPulse,
+            brush = Brush.horizontalGradient(listOf(EmeraldPulse.copy(alpha = 0.35f), EmeraldPulse)),
             style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round)
         )
     }
 }
 
+/**
+ * Renders the 64×32 bit matrix into a single nearest-neighbor ImageBitmap instead of 2048 drawRect calls.
+ */
 @Composable
 private fun EntropyBitmapGrid(
     bytes: ByteArray,
     modifier: Modifier = Modifier
 ) {
+    val imageBitmap = remember(bytes) {
+        val cols = 64
+        val rows = 32
+        val bmp = Bitmap.createBitmap(cols, rows, Bitmap.Config.ARGB_8888)
+        val pixels = IntArray(cols * rows)
+        val onColor = BrassGold.toArgb()
+        val offColor = TableFeltDeep.toArgb()
+        val totalBits = bytes.size * 8
+        for (r in 0 until rows) {
+            for (c in 0 until cols) {
+                val bitIndex = r * cols + c
+                val isOne = if (bitIndex < totalBits) {
+                    val byteVal = bytes[bitIndex / 8].toInt() and 0xFF
+                    ((byteVal ushr (7 - (bitIndex % 8))) and 1) == 1
+                } else {
+                    false
+                }
+                pixels[r * cols + c] = if (isOne) onColor else offColor
+            }
+        }
+        bmp.setPixels(pixels, 0, cols, 0, 0, cols, rows)
+        bmp.asImageBitmap()
+    }
+
     Canvas(
         modifier = modifier
             .clip(RoundedCornerShape(12.dp))
             .background(TableFeltDeep)
     ) {
-        val cols = 64
-        val rows = 32
-        val cellW = size.width / cols
-        val cellH = size.height / rows
-        if (bytes.isEmpty()) return@Canvas
-
-        val totalBits = bytes.size * 8
-        for (r in 0 until rows) {
-            for (c in 0 until cols) {
-                val bitIndex = r * cols + c
-                if (bitIndex >= totalBits) break
-                val byteVal = bytes[bitIndex / 8].toInt() and 0xFF
-                val bit = (byteVal ushr (7 - (bitIndex % 8))) and 1
-                if (bit == 1) {
-                    drawRect(
-                        color = BrassGold,
-                        topLeft = Offset(c * cellW, r * cellH),
-                        size = Size(cellW + 0.5f, cellH + 0.5f)
-                    )
-                }
-            }
-        }
+        drawImage(
+            image = imageBitmap,
+            dstSize = IntSize(size.width.toInt().coerceAtLeast(1), size.height.toInt().coerceAtLeast(1)),
+            filterQuality = FilterQuality.None
+        )
     }
 }
 
@@ -524,8 +812,8 @@ private fun StatsMetricRows(stats: EntropyStats) {
                     color = IvoryMuted
                 )
                 Text(
-                    text = String.format("%.2f%% / %.2f%%", zerosPct, onesPct),
-                    style = MaterialTheme.typography.labelMedium,
+                    text = formatUk("%.2f%% / %.2f%%", zerosPct, onesPct),
+                    style = MonoReadoutMedium,
                     color = IvoryInk
                 )
             }
@@ -541,7 +829,7 @@ private fun StatsMetricRows(stats: EntropyStats) {
                     modifier = Modifier
                         .fillMaxHeight()
                         .weight(zerosPct.toFloat().coerceIn(1f, 99f))
-                        .background(TableFeltElevated)
+                        .background(TableFeltBorder)
                 )
                 Box(
                     modifier = Modifier
@@ -554,28 +842,32 @@ private fun StatsMetricRows(stats: EntropyStats) {
 
         StatLine(
             label = "Ентропія Шеннона",
-            value = String.format("%.3f / 8.000 біт/байт", stats.shannonEntropyBitsPerByte),
+            value = formatUk("%.3f / 8,000", stats.shannonEntropyBitsPerByte),
             passed = stats.shannonEntropyBitsPerByte >= 7.5
         )
         StatLine(
             label = "Монобітний тест (Z)",
-            value = String.format("%.3f (< 2.58)", stats.monobitZScore),
+            value = formatUk("%.3f (< 2,58)", stats.monobitZScore),
             passed = stats.monobitPassed
         )
         StatLine(
             label = "Тест χ² (256 значень)",
-            value = String.format("%.1f (185–335)", stats.chiSquared),
-            passed = stats.chiSquaredPassed
+            value = if (stats.chiSquaredApplicable) {
+                formatUk("%.1f (185–335)", stats.chiSquared)
+            } else {
+                "Потрібно ≥ 256 байт"
+            },
+            passed = if (stats.chiSquaredApplicable) stats.chiSquaredPassed else null
         )
         StatLine(
             label = "Автокореляція (lag-1)",
-            value = String.format("%+.4f", stats.lag1Autocorrelation),
-            passed = kotlin.math.abs(stats.lag1Autocorrelation) < 0.05
+            value = formatUk("%+.4f", stats.lag1Autocorrelation),
+            passed = abs(stats.lag1Autocorrelation) < 0.05
         )
         StatLine(
             label = "Серії (Runs)",
-            value = "${stats.runsCount} (очік. ${stats.expectedRuns.toInt()})",
-            passed = true
+            value = formatUk("%d (очік. %d, Z=%.2f)", stats.runsCount, stats.expectedRuns.toInt(), stats.runsZScore),
+            passed = stats.runsPassed
         )
     }
 }
@@ -584,8 +876,24 @@ private fun StatsMetricRows(stats: EntropyStats) {
 private fun StatLine(
     label: String,
     value: String,
-    passed: Boolean
+    passed: Boolean?
 ) {
+    val badgeBg = when (passed) {
+        true -> EmeraldPulse.copy(alpha = 0.16f)
+        false -> CrimsonSuit.copy(alpha = 0.16f)
+        null -> AmberWarn.copy(alpha = 0.16f)
+    }
+    val badgeFg = when (passed) {
+        true -> EmeraldPulse
+        false -> CrimsonSuit
+        null -> AmberWarn
+    }
+    val badgeText = when (passed) {
+        true -> "ОК"
+        false -> "Відхилення"
+        null -> "Мало даних"
+    }
+
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -594,7 +902,8 @@ private fun StatLine(
         Text(
             text = label,
             style = MaterialTheme.typography.bodyMedium,
-            color = IvoryMuted
+            color = IvoryMuted,
+            modifier = Modifier.weight(1f)
         )
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -602,19 +911,19 @@ private fun StatLine(
         ) {
             Text(
                 text = value,
-                style = MaterialTheme.typography.labelMedium,
+                style = MonoReadoutMedium,
                 color = IvoryInk
             )
             Box(
                 modifier = Modifier
                     .clip(RoundedCornerShape(6.dp))
-                    .background(if (passed) EmeraldPulse.copy(alpha = 0.2f) else CrimsonSuit.copy(alpha = 0.22f))
-                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                    .background(badgeBg)
+                    .padding(horizontal = 7.dp, vertical = 3.dp)
             ) {
                 Text(
-                    text = if (passed) "ОК" else "Відхилення",
+                    text = badgeText,
                     style = MaterialTheme.typography.labelSmall,
-                    color = if (passed) EmeraldPulse else CrimsonSuit
+                    color = badgeFg
                 )
             }
         }

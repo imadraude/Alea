@@ -20,7 +20,8 @@ import com.alea.trng.core.TrngEngine
 
 class CameraEntropyCollector(
     private val context: Context,
-    private val trngEngine: TrngEngine
+    private val trngEngine: TrngEngine,
+    private val onStateChanged: () -> Unit = {}
 ) {
     private val lock = Any()
     private val cameraManager =
@@ -34,8 +35,11 @@ class CameraEntropyCollector(
     private var lastFrameMs = 0L
 
     @Volatile
-    var isRunning: Boolean = false
+    var runState: SourceRunState = SourceRunState.IDLE
         private set
+
+    val isRunning: Boolean
+        get() = runState == SourceRunState.ACTIVE
 
     @Volatile
     var lastError: String? = null
@@ -50,15 +54,19 @@ class CameraEntropyCollector(
     @SuppressLint("MissingPermission")
     fun start(): Boolean {
         synchronized(lock) {
-            if (isRunning) return true
+            if (runState == SourceRunState.ACTIVE || runState == SourceRunState.STARTING) return true
             if (!hasPermission()) {
                 lastError = "Немає дозволу на камеру"
+                runState = SourceRunState.ERROR
+                onStateChanged()
                 return false
             }
 
             val cameraId = chooseCameraId()
             if (cameraId == null) {
                 lastError = "Камера не знайдена"
+                runState = SourceRunState.ERROR
+                onStateChanged()
                 return false
             }
 
@@ -74,13 +82,14 @@ class CameraEntropyCollector(
             handler = h
             imageReader = reader
             lastError = null
-            isRunning = true
+            runState = SourceRunState.STARTING
+            onStateChanged()
 
             reader.setOnImageAvailableListener({ r ->
                 val image = runCatching { r.acquireLatestImage() }.getOrNull() ?: return@setOnImageAvailableListener
                 try {
                     val now = System.currentTimeMillis()
-                    if (now - lastFrameMs >= 240L && isRunning) {
+                    if (now - lastFrameMs >= 240L && runState == SourceRunState.ACTIVE) {
                         lastFrameMs = now
                         val plane = image.planes.firstOrNull()
                         if (plane != null) {
@@ -122,7 +131,7 @@ class CameraEntropyCollector(
                     object : CameraDevice.StateCallback() {
                         override fun onOpened(camera: CameraDevice) {
                             synchronized(lock) {
-                                if (!isRunning) {
+                                if (runState != SourceRunState.STARTING) {
                                     camera.close()
                                     return
                                 }
@@ -132,19 +141,19 @@ class CameraEntropyCollector(
                         }
 
                         override fun onDisconnected(camera: CameraDevice) {
-                            stop()
+                            stopInternal(keepError = false)
                         }
 
                         override fun onError(camera: CameraDevice, error: Int) {
                             lastError = "Помилка камери ($error)"
-                            stop()
+                            stopInternal(keepError = true)
                         }
                     },
                     h
                 )
             }.onFailure {
                 lastError = it.localizedMessage ?: "Не вдалося відкрити камеру"
-                stop()
+                stopInternal(keepError = true)
                 return false
             }
 
@@ -153,8 +162,15 @@ class CameraEntropyCollector(
     }
 
     fun stop() {
+        stopInternal(keepError = false)
+    }
+
+    private fun stopInternal(keepError: Boolean) {
         synchronized(lock) {
-            isRunning = false
+            runState = if (keepError) SourceRunState.ERROR else SourceRunState.IDLE
+            if (!keepError) {
+                lastError = null
+            }
             runCatching { captureSession?.stopRepeating() }
             runCatching { captureSession?.close() }
             captureSession = null
@@ -166,6 +182,7 @@ class CameraEntropyCollector(
             handlerThread = null
             handler = null
         }
+        onStateChanged()
     }
 
     private fun createSession(
@@ -182,7 +199,7 @@ class CameraEntropyCollector(
                 object : CameraCaptureSession.StateCallback() {
                     override fun onConfigured(session: CameraCaptureSession) {
                         synchronized(lock) {
-                            if (!isRunning) {
+                            if (runState != SourceRunState.STARTING) {
                                 runCatching { session.close() }
                                 return
                             }
@@ -203,20 +220,28 @@ class CameraEntropyCollector(
                                     set(CaptureRequest.EDGE_MODE, CameraMetadata.EDGE_MODE_OFF)
                                 }
                             }
-                            runCatching { session.setRepeatingRequest(builder.build(), null, h) }
+                            runCatching {
+                                session.setRepeatingRequest(builder.build(), null, h)
+                                runState = SourceRunState.ACTIVE
+                            }.onFailure {
+                                lastError = it.localizedMessage ?: "Не вдалося запустити потік камери"
+                                stopInternal(keepError = true)
+                                return
+                            }
                         }
+                        onStateChanged()
                     }
 
                     override fun onConfigureFailed(session: CameraCaptureSession) {
                         lastError = "Не вдалося налаштувати потік камери"
-                        stop()
+                        stopInternal(keepError = true)
                     }
                 },
                 h
             )
         }.onFailure {
             lastError = it.localizedMessage ?: "Збій сесії камери"
-            stop()
+            stopInternal(keepError = true)
         }
     }
 

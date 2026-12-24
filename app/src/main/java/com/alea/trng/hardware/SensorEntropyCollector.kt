@@ -8,6 +8,7 @@ import android.hardware.SensorManager
 import com.alea.trng.core.EntropySource
 import com.alea.trng.core.TrngEngine
 import kotlin.math.sqrt
+import kotlin.math.tanh
 
 class SensorEntropyCollector(
     context: Context,
@@ -20,7 +21,9 @@ class SensorEntropyCollector(
     private val batch = ByteArray(32)
     private var batchIndex = 0
     private var lastTimestamp = 0L
-    private var prevMagnitude = 0f
+    private val prevMagBySensor = HashMap<Int, Float>(4)
+    private val waveBatch = FloatArray(4)
+    private var waveIdx = 0
 
     @Volatile
     var isRunning: Boolean = false
@@ -28,6 +31,8 @@ class SensorEntropyCollector(
 
     fun start(): Boolean {
         if (isRunning) return true
+        prevMagBySensor.clear()
+        waveIdx = 0
         val types = listOf(
             Sensor.TYPE_ACCELEROMETER,
             Sensor.TYPE_GYROSCOPE,
@@ -53,6 +58,7 @@ class SensorEntropyCollector(
         if (!isRunning) return
         sensorManager.unregisterListener(this)
         isRunning = false
+        prevMagBySensor.clear()
     }
 
     override fun onSensorChanged(event: SensorEvent) {
@@ -71,17 +77,36 @@ class SensorEntropyCollector(
         appendByte((dt and 0xFFL).toByte())
         appendByte(((dt ushr 8) and 0xFFL).toByte())
 
+        // Maintain independent baseline per sensor type so switching between
+        // accelerometer (~9.8 m/s²), gyroscope (~0 rad/s) and magnetometer (~45 µT)
+        // never creates artificial square-wave jumps on the oscilloscope.
+        val sensorType = event.sensor.type
         val mag = sqrt(magSq)
-        val delta = ((mag - prevMagnitude) * 6f).coerceIn(-1f, 1f)
-        prevMagnitude = mag
+        val prev = prevMagBySensor.put(sensorType, mag)
+        val normalizedSample = if (prev == null) {
+            0f
+        } else {
+            val gain = when (sensorType) {
+                Sensor.TYPE_ACCELEROMETER -> 12.0
+                Sensor.TYPE_GYROSCOPE -> 36.0
+                Sensor.TYPE_MAGNETIC_FIELD -> 2.4
+                else -> 6.0
+            }
+            tanh((mag - prev).toDouble() * gain).toFloat()
+        }
+        if (waveIdx < waveBatch.size) {
+            waveBatch[waveIdx++] = normalizedSample
+        }
 
         if (batchIndex >= batch.size) {
             val copy = batch.copyOf()
+            val samples = if (waveIdx > 0) waveBatch.copyOf(waveIdx) else floatArrayOf(normalizedSample)
             batchIndex = 0
+            waveIdx = 0
             trngEngine.feedPhysicalEntropy(
                 source = EntropySource.SENSORS,
                 rawBytes = copy,
-                waveformSamples = floatArrayOf(delta)
+                waveformSamples = samples
             )
         }
     }

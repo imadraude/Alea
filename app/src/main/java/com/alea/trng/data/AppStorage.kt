@@ -2,9 +2,13 @@ package com.alea.trng.data
 
 import android.content.Context
 import com.alea.trng.core.EntropyConfig
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -44,6 +48,7 @@ data class SavedPreset(
 class AppStorage(context: Context) {
     private val prefs =
         context.applicationContext.getSharedPreferences("alea_prefs", Context.MODE_PRIVATE)
+    private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private val _history = MutableStateFlow<List<HistoryEntry>>(emptyList())
     val history: StateFlow<List<HistoryEntry>> = _history.asStateFlow()
@@ -99,7 +104,14 @@ class AppStorage(context: Context) {
             details = details,
             sourceLabel = sourceLabel
         )
-        val updated = (listOf(entry) + _history.value).take(200)
+        val updated = (listOf(entry) + _history.value).take(MAX_HISTORY)
+        _history.value = updated
+        persistHistory(updated)
+    }
+
+    fun restoreHistoryEntry(entry: HistoryEntry) {
+        if (_history.value.any { it.id == entry.id }) return
+        val updated = (_history.value + entry).sortedByDescending { it.timestampMs }.take(MAX_HISTORY)
         _history.value = updated
         persistHistory(updated)
     }
@@ -158,20 +170,23 @@ class AppStorage(context: Context) {
     }
 
     private fun persistHistory(items: List<HistoryEntry>) {
-        val arr = JSONArray()
-        for (item in items) {
-            arr.put(
-                JSONObject().apply {
-                    put("id", item.id)
-                    put("tool", item.tool.name)
-                    put("ts", item.timestampMs)
-                    put("res", item.primaryResult)
-                    put("det", item.details)
-                    put("src", item.sourceLabel)
-                }
-            )
+        val snapshot = items.toList()
+        ioScope.launch {
+            val arr = JSONArray()
+            for (item in snapshot) {
+                arr.put(
+                    JSONObject().apply {
+                        put("id", item.id)
+                        put("tool", item.tool.name)
+                        put("ts", item.timestampMs)
+                        put("res", item.primaryResult)
+                        put("det", item.details)
+                        put("src", item.sourceLabel)
+                    }
+                )
+            }
+            prefs.edit().putString(KEY_HISTORY, arr.toString()).apply()
         }
-        prefs.edit().putString(KEY_HISTORY, arr.toString()).apply()
     }
 
     private fun loadOrSeedPresets(): List<SavedPreset> {
@@ -261,21 +276,25 @@ class AppStorage(context: Context) {
     }
 
     private fun persistPresets(items: List<SavedPreset>) {
-        val arr = JSONArray()
-        for (p in items) {
-            arr.put(
-                JSONObject().apply {
-                    put("id", p.id)
-                    put("cat", p.category.name)
-                    put("name", p.name)
-                    put("items", JSONArray(p.items))
-                }
-            )
+        val snapshot = items.toList()
+        ioScope.launch {
+            val arr = JSONArray()
+            for (p in snapshot) {
+                arr.put(
+                    JSONObject().apply {
+                        put("id", p.id)
+                        put("cat", p.category.name)
+                        put("name", p.name)
+                        put("items", JSONArray(p.items))
+                    }
+                )
+            }
+            prefs.edit().putString(KEY_PRESETS, arr.toString()).apply()
         }
-        prefs.edit().putString(KEY_PRESETS, arr.toString()).apply()
     }
 
     companion object {
+        const val MAX_HISTORY = 200
         private const val KEY_HISTORY = "history_json"
         private const val KEY_PRESETS = "presets_json"
         private const val KEY_PRESETS_SEEDED = "presets_seeded"

@@ -30,7 +30,11 @@ class MainActivity : ComponentActivity() {
         storage = AppStorage(applicationContext)
         val initialConfig = storage.loadEntropyConfig()
         trngEngine = TrngEngine(initialConfig)
-        hardwareManager = EntropyHardwareManager(applicationContext, trngEngine)
+        hardwareManager = EntropyHardwareManager(
+            context = applicationContext,
+            trngEngine = trngEngine,
+            onConfigReverted = { storage.saveEntropyConfig(it) }
+        )
         hapticsHelper = HapticsHelper(applicationContext) { storage.hapticsEnabled.value }
 
         lifecycle.addObserver(hardwareManager)

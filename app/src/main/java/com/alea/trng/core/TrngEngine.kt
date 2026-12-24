@@ -36,8 +36,11 @@ class TrngEngine(
     private var cameraBytes = 0L
 
     private var windowStartMs = System.currentTimeMillis()
-    private var windowBits = 0L
-    private var currentBitsPerSec = 0
+    private var windowRawBits = 0L
+    private var windowDebiasedBits = 0L
+    private var currentRawBitsPerSec = 0
+    private var currentDebiasedBitsPerSec = 0
+    private var lastPublishMs = 0L
 
     private val _config = MutableStateFlow(initialConfig)
     val config: StateFlow<EntropyConfig> = _config.asStateFlow()
@@ -77,7 +80,7 @@ class TrngEngine(
             rawRing.append(rawBytes)
             val rawBits = rawBytes.size.toLong() * 8L
             totalRawBits += rawBits
-            windowBits += rawBits
+            windowRawBits += rawBits
 
             when (source) {
                 EntropySource.SENSORS -> sensorBytes += rawBytes.size.toLong()
@@ -92,7 +95,9 @@ class TrngEngine(
             } else {
                 rawBytes
             }
-            totalDebiasedBits += processed.size.toLong() * 8L
+            val debiasedBits = processed.size.toLong() * 8L
+            totalDebiasedBits += debiasedBits
+            windowDebiasedBits += debiasedBits
 
             if (waveformSamples != null && waveformSamples.isNotEmpty()) {
                 for (sample in waveformSamples) {
@@ -116,12 +121,16 @@ class TrngEngine(
             val nowMs = System.currentTimeMillis()
             val elapsed = nowMs - windowStartMs
             if (elapsed >= 1000L) {
-                currentBitsPerSec = ((windowBits * 1000L) / elapsed).toInt()
-                windowBits = 0L
+                currentRawBitsPerSec = ((windowRawBits * 1000L) / elapsed).toInt()
+                currentDebiasedBitsPerSec = ((windowDebiasedBits * 1000L) / elapsed).toInt()
+                windowRawBits = 0L
+                windowDebiasedBits = 0L
                 windowStartMs = nowMs
             }
 
-            publishTelemetryLocked()
+            if (nowMs - lastPublishMs >= TELEMETRY_PUBLISH_INTERVAL_MS) {
+                publishTelemetryLocked(nowMs)
+            }
         }
     }
 
@@ -276,7 +285,8 @@ class TrngEngine(
         return if (parts.isEmpty()) "Пул стану" else parts.joinToString(" + ")
     }
 
-    private fun publishTelemetryLocked() {
+    private fun publishTelemetryLocked(nowMs: Long = System.currentTimeMillis()) {
+        lastPublishMs = nowMs
         val orderedWaveform = FloatArray(waveformRing.size)
         for (i in waveformRing.indices) {
             orderedWaveform[i] = waveformRing[(waveformCursor + i) % waveformRing.size]
@@ -284,7 +294,9 @@ class TrngEngine(
         _telemetry.value = EntropyTelemetry(
             totalRawBits = totalRawBits,
             totalDebiasedBits = totalDebiasedBits,
-            bitsPerSecond = currentBitsPerSec,
+            bitsPerSecond = currentDebiasedBitsPerSec,
+            rawBitsPerSecond = currentRawBitsPerSec,
+            debiasedBitsPerSecond = currentDebiasedBitsPerSec,
             sensorBytes = sensorBytes,
             micBytes = micBytes,
             cameraBytes = cameraBytes,
@@ -293,6 +305,10 @@ class TrngEngine(
             recentWaveform = orderedWaveform,
             vonNeumannEfficiency = vonNeumann.efficiency
         )
+    }
+
+    companion object {
+        private const val TELEMETRY_PUBLISH_INTERVAL_MS = 90L
     }
 
     private fun longToBytes(value: Long): ByteArray {

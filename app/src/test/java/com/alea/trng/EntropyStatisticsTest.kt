@@ -15,6 +15,16 @@ class EntropyStatisticsTest {
         assertEquals(0.0, stats.onesRatio, 1e-6)
         assertFalse(stats.monobitPassed)
         assertFalse(stats.chiSquaredPassed)
+        assertTrue(stats.chiSquaredApplicable)
+        assertFalse(stats.runsPassed)
+    }
+
+    @Test
+    fun smallBufferMarksChiSquaredNotApplicable() {
+        val engine = TrngEngine()
+        val stats = EntropyStatistics.analyze(engine.nextBytes(128))
+        assertFalse(stats.chiSquaredApplicable)
+        assertFalse(stats.chiSquaredPassed)
     }
 
     @Test
@@ -25,6 +35,8 @@ class EntropyStatisticsTest {
         assertTrue("Shannon too low: ${stats.shannonEntropyBitsPerByte}", stats.shannonEntropyBitsPerByte > 7.9)
         assertTrue("Monobit failed: Z=${stats.monobitZScore}", stats.monobitPassed)
         assertTrue("Chi-squared failed: ${stats.chiSquared}", stats.chiSquaredPassed)
+        assertTrue("Chi-squared should be applicable for 4096 bytes", stats.chiSquaredApplicable)
         assertTrue("Lag-1 autocorr too high: ${stats.lag1Autocorrelation}", kotlin.math.abs(stats.lag1Autocorrelation) < 0.05)
+        assertTrue("Runs failed: Z=${stats.runsZScore}", stats.runsPassed)
     }
 }
