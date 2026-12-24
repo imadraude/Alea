@@ -29,8 +29,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.HelpOutline
 import androidx.compose.material.icons.outlined.Download
-import androidx.compose.material.icons.outlined.HelpOutline
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.TouchApp
 import androidx.compose.material3.CircularProgressIndicator
@@ -452,7 +452,7 @@ fun EntropyLabScreen(
                                 modifier = Modifier.size(40.dp)
                             ) {
                                 Icon(
-                                    imageVector = Icons.Outlined.HelpOutline,
+                                    imageVector = Icons.AutoMirrored.Outlined.HelpOutline,
                                     contentDescription = "Пояснення тестів",
                                     tint = if (showStatsHelp) BrassBright else IvoryMuted,
                                     modifier = Modifier.size(19.dp)
