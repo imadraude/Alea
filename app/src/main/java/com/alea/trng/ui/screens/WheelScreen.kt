@@ -4,6 +4,7 @@ import android.graphics.Paint
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
@@ -81,6 +82,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
@@ -118,6 +121,7 @@ import com.alea.trng.ui.theme.TableFeltElevated
 import com.alea.trng.ui.theme.TableFeltSurface
 import com.alea.trng.ui.theme.WheelPalette
 import com.alea.trng.ui.theme.rememberReducedMotion
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlin.math.PI
@@ -125,6 +129,7 @@ import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.floor
+import kotlin.math.pow
 import kotlin.math.sin
 
 private enum class WheelSheetMode {
@@ -133,6 +138,35 @@ private enum class WheelSheetMode {
 }
 
 private val DefaultWheelOptions = listOf("Піца", "Суші", "Бургер", "Борщ", "Паста", "Шаурма")
+private val WheelCollapseEasing = CubicBezierEasing(0.32f, 0f, 0.18f, 1f)
+
+private data class WheelSpark(
+    val radialFrac: Float,
+    val angleFrac: Float,
+    val speedDp: Float,
+    val sizeDp: Float,
+    val delay: Float,
+    val isIvory: Boolean
+)
+
+private val EliminationSparks = listOf(
+    WheelSpark(0.28f, 0.32f, 22f, 2.2f, 0.04f, false),
+    WheelSpark(0.36f, 0.68f, 25f, 2.0f, 0.08f, true),
+    WheelSpark(0.45f, 0.18f, 30f, 2.6f, 0.02f, false),
+    WheelSpark(0.50f, 0.50f, 34f, 3.0f, 0.00f, false),
+    WheelSpark(0.48f, 0.84f, 28f, 2.4f, 0.06f, true),
+    WheelSpark(0.60f, 0.28f, 36f, 2.8f, 0.05f, true),
+    WheelSpark(0.63f, 0.58f, 32f, 2.5f, 0.09f, false),
+    WheelSpark(0.66f, 0.78f, 35f, 2.3f, 0.03f, false),
+    WheelSpark(0.74f, 0.14f, 33f, 2.2f, 0.07f, false),
+    WheelSpark(0.76f, 0.42f, 38f, 3.1f, 0.01f, true),
+    WheelSpark(0.78f, 0.66f, 34f, 2.6f, 0.10f, false),
+    WheelSpark(0.84f, 0.24f, 30f, 2.0f, 0.12f, true),
+    WheelSpark(0.86f, 0.52f, 37f, 2.9f, 0.04f, false),
+    WheelSpark(0.88f, 0.82f, 32f, 2.4f, 0.08f, false),
+    WheelSpark(0.94f, 0.36f, 28f, 2.1f, 0.14f, true),
+    WheelSpark(0.95f, 0.70f, 29f, 2.2f, 0.11f, false)
+)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -168,17 +202,31 @@ fun WheelScreen(
         )
     }
     var options by remember { mutableStateOf(baseOptions) }
+    var optionColorIndices by remember { mutableStateOf(List(baseOptions.size) { it }) }
 
     var removeWinner by rememberSaveable { mutableStateOf(false) }
     var lastWinner by remember { mutableStateOf<String?>(null) }
     var winningIndex by remember { mutableIntStateOf(-1) }
+    var eliminatingIndex by remember { mutableIntStateOf(-1) }
     var winnerSeq by remember { mutableIntStateOf(0) }
     var isSpinning by remember { mutableStateOf(false) }
+    var isEliminating by remember { mutableStateOf(false) }
+    val isBusy = isSpinning || isEliminating
     var sheetMode by remember { mutableStateOf<WheelSheetMode?>(null) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
 
     val wheelRotation = remember { Animatable(0f) }
     val pointerKick = remember { Animatable(0f) }
+    val eliminationProgress = remember { Animatable(0f) }
+
+    fun applyFreshOptions(nextItems: List<String>) {
+        options = nextItems
+        optionColorIndices = List(nextItems.size) { it }
+        lastWinner = null
+        winningIndex = -1
+        eliminatingIndex = -1
+        isEliminating = false
+    }
 
     // Keep state synced if initialPreset changes or the active preset was edited from Presets tab.
     LaunchedEffect(initialPreset?.id) {
@@ -186,15 +234,13 @@ fun WheelScreen(
             activePresetId = initialPreset.id
             activePresetName = initialPreset.name
             baseOptions = initialPreset.items
-            options = initialPreset.items
-            lastWinner = null
-            winningIndex = -1
+            applyFreshOptions(initialPreset.items)
         }
     }
 
     LaunchedEffect(wheelPresets, activePresetId) {
         val current = activePresetId?.let { id -> wheelPresets.firstOrNull { it.id == id } }
-        if (current != null && !isSpinning && current.name != activePresetName) {
+        if (current != null && !isBusy && current.name != activePresetName) {
             activePresetName = current.name
         }
     }
@@ -230,11 +276,13 @@ fun WheelScreen(
     }
 
     fun spinWheel(directionSign: Float = 1f, extraBoostTurns: Int = 0) {
-        if (isSpinning || options.size < 2) return
+        if (isBusy || options.size < 2) return
         val currentOptions = options
+        val currentColors = optionColorIndices
         scope.launch {
             isSpinning = true
             winningIndex = -1
+            eliminatingIndex = -1
             val winnerIdx = trng.nextInt(currentOptions.size)
             val sweep = 360f / currentOptions.size
             val innerOffset = (0.16f + trng.nextDouble().toFloat() * 0.68f) * sweep
@@ -272,11 +320,56 @@ fun WheelScreen(
                 winner,
                 "${activePresetName ?: "Вільне колесо"} • із ${currentOptions.size}"
             )
-            if (removeWinner && currentOptions.size > 2) {
-                options = currentOptions.filterIndexed { i, _ -> i != winnerIdx }
-                winningIndex = -1
-            }
             isSpinning = false
+
+            if (removeWinner && currentOptions.size > 2) {
+                val count = currentOptions.size
+                val nextOptions = currentOptions.filterIndexed { i, _ -> i != winnerIdx }
+                val nextColors = List(count) { i -> currentColors.getOrElse(i) { i } }
+                    .filterIndexed { i, _ -> i != winnerIdx }
+                val winnerMid = wheelRotation.value + (winnerIdx + 0.5f) * sweep
+                val newStartIdx = if (winnerIdx < count - 1) winnerIdx else 0
+                val nextRotation = winnerMid - newStartIdx * (360f / nextOptions.size)
+
+                if (reducedMotion) {
+                    wheelRotation.snapTo(nextRotation)
+                    options = nextOptions
+                    optionColorIndices = nextColors
+                    winningIndex = -1
+                } else {
+                    isEliminating = true
+                    delay(560L)
+                    if (!removeWinner) {
+                        isEliminating = false
+                        return@launch
+                    }
+                    eliminatingIndex = winnerIdx
+                    eliminationProgress.snapTo(0f)
+                    haptics.tick()
+                    eliminationProgress.animateTo(
+                        targetValue = 1f,
+                        animationSpec = tween(durationMillis = 680)
+                    )
+                    wheelRotation.snapTo(nextRotation)
+                    options = nextOptions
+                    optionColorIndices = nextColors
+                    winningIndex = -1
+                    eliminatingIndex = -1
+                    eliminationProgress.snapTo(0f)
+                    haptics.snap()
+                    launch {
+                        pointerKick.snapTo(-10f)
+                        pointerKick.animateTo(
+                            0f,
+                            animationSpec = spring(
+                                dampingRatio = 0.48f,
+                                stiffness = Spring.StiffnessMedium
+                            )
+                        )
+                    }
+                    isEliminating = false
+                }
+            }
         }
     }
 
@@ -289,7 +382,7 @@ fun WheelScreen(
             onBack = onBack,
             actions = {
                 IconButton(
-                    onClick = { if (!isSpinning) sheetMode = WheelSheetMode.CREATE_NEW },
+                    onClick = { if (!isBusy) sheetMode = WheelSheetMode.CREATE_NEW },
                     modifier = Modifier.size(48.dp)
                 ) {
                     Icon(
@@ -299,7 +392,7 @@ fun WheelScreen(
                     )
                 }
                 IconButton(
-                    onClick = { if (!isSpinning) sheetMode = WheelSheetMode.EDIT_CURRENT },
+                    onClick = { if (!isBusy) sheetMode = WheelSheetMode.EDIT_CURRENT },
                     modifier = Modifier.size(48.dp)
                 ) {
                     Icon(
@@ -331,14 +424,12 @@ fun WheelScreen(
                             text = preset.name,
                             selected = activePresetId == preset.id,
                             onClick = {
-                                if (!isSpinning && preset.items.size >= 2) {
+                                if (!isBusy && preset.items.size >= 2) {
                                     haptics.tick()
                                     activePresetId = preset.id
                                     activePresetName = preset.name
                                     baseOptions = preset.items
-                                    options = preset.items
-                                    lastWinner = null
-                                    winningIndex = -1
+                                    applyFreshOptions(preset.items)
                                 }
                             }
                         )
@@ -355,17 +446,17 @@ fun WheelScreen(
                     .semantics {
                         contentDescription = "Колесо фортуни з ${ukCount(options.size, "сектора", "секторів", "секторів")}. Проведи пальцем або натисни, щоб крутити."
                     }
-                    .pointerInput(isSpinning, options) {
+                    .pointerInput(isBusy, options) {
                         detectTapGestures { spinWheel(directionSign = 1f) }
                     }
-                    .pointerInput(isSpinning, options) {
+                    .pointerInput(isBusy, options) {
                         var lastAngleDeg = 0f
                         var totalDeltaDeg = 0f
                         var lastStepTime = 0L
                         var lastVelocityDegPerSec = 0f
                         detectDragGestures(
                             onDragStart = { start ->
-                                if (isSpinning) return@detectDragGestures
+                                if (isBusy) return@detectDragGestures
                                 val cx = size.width / 2f
                                 val cy = size.height / 2f
                                 lastAngleDeg = (atan2(start.y - cy, start.x - cx) * (180.0 / PI)).toFloat()
@@ -374,7 +465,7 @@ fun WheelScreen(
                                 lastStepTime = System.currentTimeMillis()
                             },
                             onDrag = { change, _ ->
-                                if (isSpinning) return@detectDragGestures
+                                if (isBusy) return@detectDragGestures
                                 change.consume()
                                 val cx = size.width / 2f
                                 val cy = size.height / 2f
@@ -393,7 +484,7 @@ fun WheelScreen(
                                 }
                             },
                             onDragEnd = {
-                                if (isSpinning) return@detectDragGestures
+                                if (isBusy) return@detectDragGestures
                                 if (abs(lastVelocityDegPerSec) > 140f || abs(totalDeltaDeg) > 18f) {
                                     val dir = if (lastVelocityDegPerSec != 0f) {
                                         if (lastVelocityDegPerSec > 0f) 1f else -1f
@@ -410,9 +501,12 @@ fun WheelScreen(
             ) {
                 WheelCanvas(
                     options = options,
+                    colorIndices = optionColorIndices,
                     rotationDegrees = wheelRotation.value,
                     pointerAngle = pointerKick.value,
                     winningIndex = winningIndex,
+                    eliminatingIndex = eliminatingIndex,
+                    eliminationProgress = eliminationProgress.value,
                     modifier = Modifier.fillMaxSize()
                 )
             }
@@ -462,11 +556,9 @@ fun WheelScreen(
                         modifier = Modifier.weight(1f)
                     )
                     TextButton(
-                        enabled = !isSpinning,
+                        enabled = !isBusy,
                         onClick = {
-                            options = baseOptions
-                            winningIndex = -1
-                            lastWinner = null
+                            applyFreshOptions(baseOptions)
                             haptics.snap()
                         }
                     ) {
@@ -513,7 +605,7 @@ fun WheelScreen(
             BrassButton(
                 text = "Крутити колесо",
                 onClick = { spinWheel(directionSign = 1f) },
-                enabled = !isSpinning && options.size >= 2,
+                enabled = !isBusy && options.size >= 2,
                 modifier = Modifier.fillMaxWidth()
             )
             Spacer(Modifier.height(6.dp))
@@ -537,9 +629,7 @@ fun WheelScreen(
                     wheelPresets.any { it.id == activePresetId && it.category == PresetCategory.WHEEL },
                 onApplyOnly = { updated ->
                     baseOptions = updated
-                    options = updated
-                    lastWinner = null
-                    winningIndex = -1
+                    applyFreshOptions(updated)
                     if (isCreate) {
                         activePresetId = null
                         activePresetName = null
@@ -566,9 +656,7 @@ fun WheelScreen(
                     activePresetId = saved.id
                     activePresetName = saved.name
                     baseOptions = saved.items
-                    options = saved.items
-                    lastWinner = null
-                    winningIndex = -1
+                    applyFreshOptions(saved.items)
                     sheetMode = null
                     haptics.snap()
                 },
@@ -603,9 +691,7 @@ fun WheelScreen(
                             activePresetName = fallback?.name
                             val nextItems = fallback?.items?.takeIf { it.size >= 2 } ?: DefaultWheelOptions
                             baseOptions = nextItems
-                            options = nextItems
-                            lastWinner = null
-                            winningIndex = -1
+                            applyFreshOptions(nextItems)
                         }
                         showDeleteConfirm = false
                         haptics.tick()
@@ -895,14 +981,18 @@ private fun WheelEditorSheetContent(
 @Composable
 private fun WheelCanvas(
     options: List<String>,
+    colorIndices: List<Int>,
     rotationDegrees: Float,
     pointerAngle: Float,
     winningIndex: Int,
+    eliminatingIndex: Int,
+    eliminationProgress: Float,
     modifier: Modifier = Modifier
 ) {
     val density = LocalDensity.current
-    // Run the glow pulse ONLY when there is an actual winning segment so idle/spinning wheels stay 0-overhead.
-    val winPulse = if (winningIndex >= 0) {
+    val isEliminatingSlice = eliminatingIndex in options.indices
+    // Run the glow pulse ONLY while a winning segment is highlighted and not yet dissolving.
+    val winPulse = if (winningIndex >= 0 && !isEliminatingSlice) {
         val infinite = rememberInfiniteTransition(label = "winGlow")
         val value by infinite.animateFloat(
             initialValue = 0.45f,
@@ -928,7 +1018,28 @@ private fun WheelCanvas(
         val outerR = size.minDimension / 2f - 14.dp.toPx()
         val wheelR = outerR - 9.dp.toPx()
         val count = maxOf(1, options.size)
-        val sweep = 360f / count
+        val baseSweep = 360f / count
+        val collapseT = if (isEliminatingSlice) {
+            WheelCollapseEasing.transform(eliminationProgress.coerceIn(0f, 1f))
+        } else {
+            0f
+        }
+        val origWinnerMid = if (isEliminatingSlice) {
+            rotationDegrees + (eliminatingIndex + 0.5f) * baseSweep
+        } else {
+            0f
+        }
+        val totalWeight = if (isEliminatingSlice && count > 1) count - collapseT else count.toFloat()
+        val winnerSweep = if (isEliminatingSlice && count > 1) {
+            360f * ((1f - collapseT) / totalWeight)
+        } else {
+            baseSweep
+        }
+        val otherSweep = if (isEliminatingSlice && count > 1) {
+            360f * (1f / totalWeight)
+        } else {
+            baseSweep
+        }
 
         // Ground shadow under wheel rim
         drawCircle(
@@ -958,37 +1069,93 @@ private fun WheelCanvas(
             else -> 10
         }
 
+        val sliceAngles = FloatArray(count)
+        val sliceSweeps = FloatArray(count)
         for (i in 0 until count) {
-            val start = rotationDegrees + i * sweep
-            val segColor = WheelPalette[i % WheelPalette.size]
+            if (isEliminatingSlice && count > 1) {
+                if (i == eliminatingIndex) {
+                    sliceAngles[i] = origWinnerMid - winnerSweep / 2f
+                    sliceSweeps[i] = winnerSweep
+                } else {
+                    val steps = (i - eliminatingIndex + count) % count
+                    sliceAngles[i] = origWinnerMid + winnerSweep / 2f + (steps - 1) * otherSweep
+                    sliceSweeps[i] = otherSweep
+                }
+            } else {
+                sliceAngles[i] = rotationDegrees + i * baseSweep
+                sliceSweeps[i] = baseSweep
+            }
+        }
+
+        val wheelTopLeft = Offset(cx - wheelR, cy - wheelR)
+        val wheelArcSize = Size(wheelR * 2f, wheelR * 2f)
+
+        // 1. Slice fills and labels (closing slice hides text so nothing clips while narrowing)
+        for (i in 0 until count) {
+            val start = sliceAngles[i]
+            val segSweep = sliceSweeps[i]
+            if (segSweep < 0.25f) continue
+
+            val baseColor = WheelPalette[colorIndices.getOrElse(i) { i } % WheelPalette.size]
+            val fillColor = if (isEliminatingSlice && i == eliminatingIndex) {
+                lerp(baseColor, BrassBright, (collapseT * 0.72f).coerceIn(0f, 1f))
+                    .copy(alpha = (1f - collapseT * 0.65f).coerceIn(0f, 1f))
+            } else {
+                baseColor
+            }
             drawArc(
-                color = segColor,
+                color = fillColor,
                 startAngle = start,
-                sweepAngle = sweep,
+                sweepAngle = segSweep,
                 useCenter = true,
-                topLeft = Offset(cx - wheelR, cy - wheelR),
-                size = Size(wheelR * 2f, wheelR * 2f)
+                topLeft = wheelTopLeft,
+                size = wheelArcSize
             )
-            if (i == winningIndex) {
+            if (i == winningIndex && !isEliminatingSlice) {
                 drawArc(
                     color = BrassBright.copy(alpha = 0.22f * winPulse),
                     startAngle = start,
-                    sweepAngle = sweep,
+                    sweepAngle = segSweep,
                     useCenter = true,
-                    topLeft = Offset(cx - wheelR, cy - wheelR),
-                    size = Size(wheelR * 2f, wheelR * 2f)
+                    topLeft = wheelTopLeft,
+                    size = wheelArcSize
                 )
                 drawArc(
                     color = BrassBright.copy(alpha = winPulse),
                     startAngle = start,
-                    sweepAngle = sweep,
+                    sweepAngle = segSweep,
                     useCenter = true,
-                    topLeft = Offset(cx - wheelR, cy - wheelR),
-                    size = Size(wheelR * 2f, wheelR * 2f),
+                    topLeft = wheelTopLeft,
+                    size = wheelArcSize,
                     style = Stroke(width = 2.6.dp.toPx())
                 )
             }
-            val rad = Math.toRadians(start.toDouble())
+
+            if (!(isEliminatingSlice && i == eliminatingIndex)) {
+                val midAngle = start + segSweep / 2f
+                val rawLabel = options.getOrElse(i) { "" }
+                val trimmed = if (rawLabel.length > maxChars) rawLabel.take(maxChars - 1) + "…" else rawLabel
+                labelPaint.color = if (i == winningIndex && !isEliminatingSlice) {
+                    BrassBright.toArgb()
+                } else {
+                    IvoryInk.toArgb()
+                }
+                labelPaint.textAlign = Paint.Align.RIGHT
+                labelPaint.alpha = 255
+
+                drawContext.canvas.nativeCanvas.apply {
+                    save()
+                    rotate(midAngle, cx, cy)
+                    drawText(trimmed, cx + wheelR - 14.dp.toPx(), cy + labelPaint.textSize * 0.35f, labelPaint)
+                    restore()
+                }
+            }
+        }
+
+        // 2. Dividers and rim rivets glide smoothly together as the winning slot closes
+        for (i in 0 until count) {
+            if (isEliminatingSlice && i == eliminatingIndex && winnerSweep < 0.8f) continue
+            val rad = Math.toRadians(sliceAngles[i].toDouble())
             val bx = cx + (wheelR * cos(rad)).toFloat()
             val by = cy + (wheelR * sin(rad)).toFloat()
             drawLine(
@@ -1005,28 +1172,118 @@ private fun WheelCanvas(
                     cy + ((outerR - 3.5.dp.toPx()) * sin(rad)).toFloat()
                 )
             )
-
-            // Keep labels firmly printed on their wedge so text never jumps mid-spin
-            val midAngle = start + sweep / 2f
-            val rawLabel = options.getOrElse(i) { "" }
-            val trimmed = if (rawLabel.length > maxChars) rawLabel.take(maxChars - 1) + "…" else rawLabel
-            labelPaint.color = if (i == winningIndex) BrassBright.toArgb() else IvoryInk.toArgb()
-            labelPaint.textAlign = Paint.Align.RIGHT
-
-            drawContext.canvas.nativeCanvas.apply {
-                save()
-                rotate(midAngle, cx, cy)
-                drawText(trimmed, cx + wheelR - 14.dp.toPx(), cy + labelPaint.textSize * 0.35f, labelPaint)
-                restore()
-            }
         }
 
-        // Center brass hub
+        // 3. Subtle brass seam flash right as the two neighboring dividers pinch shut
+        if (isEliminatingSlice && eliminationProgress > 0.70f) {
+            val seamT = ((eliminationProgress - 0.70f) / 0.30f).coerceIn(0f, 1f)
+            val seamGlow = sin(seamT * PI).toFloat()
+            val seamRad = Math.toRadians(origWinnerMid.toDouble())
+            val cosR = cos(seamRad).toFloat()
+            val sinR = sin(seamRad).toFloat()
+            drawLine(
+                color = BrassBright.copy(alpha = 0.85f * seamGlow),
+                start = Offset(cx, cy),
+                end = Offset(cx + wheelR * cosR, cy + wheelR * sinR),
+                strokeWidth = (1.6f + 3.0f * seamGlow).dp.toPx()
+            )
+            drawCircle(
+                color = BrassBright.copy(alpha = 0.9f * seamGlow),
+                radius = (3.0f + 5.5f * seamGlow).dp.toPx(),
+                center = Offset(
+                    cx + (outerR - 3.5.dp.toPx()) * cosR,
+                    cy + (outerR - 3.5.dp.toPx()) * sinR
+                )
+            )
+        }
+
+        // 4. Center brass hub
         drawCircle(color = TableFeltDeep, radius = 23.dp.toPx(), center = Offset(cx, cy))
         drawCircle(color = BrassGold, radius = 23.dp.toPx(), center = Offset(cx, cy), style = Stroke(width = 2.6.dp.toPx()))
         drawCircle(color = BrassBright, radius = 7.dp.toPx(), center = Offset(cx, cy))
 
-        // Top brass pointer with shadow & spring kick around pivot
+        // 5. Lifted-off dissolving ghost slice + brass ember burst
+        if (isEliminatingSlice) {
+            val origStart = rotationDegrees + eliminatingIndex * baseSweep
+            val midRad = Math.toRadians(origWinnerMid.toDouble())
+            val cosMid = cos(midRad).toFloat()
+            val sinMid = sin(midRad).toFloat()
+            val baseColor = WheelPalette[colorIndices.getOrElse(eliminatingIndex) { eliminatingIndex } % WheelPalette.size]
+
+            val ghostT = (eliminationProgress / 0.72f).coerceIn(0f, 1f)
+            val ghostEase = 1f - (1f - ghostT).pow(3)
+            val ghostAlpha = (1f - ghostT).pow(1.4f)
+
+            if (ghostAlpha > 0.01f) {
+                val liftPx = 18.dp.toPx() * ghostEase
+                val ghostScale = 1f + 0.045f * ghostEase
+                val ghostFill = lerp(baseColor, BrassBright, 0.25f + 0.45f * ghostEase)
+                val rawLabel = options.getOrElse(eliminatingIndex) { "" }
+                val trimmed = if (rawLabel.length > maxChars) rawLabel.take(maxChars - 1) + "…" else rawLabel
+
+                withTransform({
+                    translate(left = cosMid * liftPx, top = sinMid * liftPx)
+                    scale(scaleX = ghostScale, scaleY = ghostScale, pivot = Offset(cx, cy))
+                }) {
+                    drawArc(
+                        color = ghostFill.copy(alpha = 0.92f * ghostAlpha),
+                        startAngle = origStart,
+                        sweepAngle = baseSweep,
+                        useCenter = true,
+                        topLeft = wheelTopLeft,
+                        size = wheelArcSize
+                    )
+                    drawArc(
+                        color = BrassBright.copy(alpha = ghostAlpha),
+                        startAngle = origStart,
+                        sweepAngle = baseSweep,
+                        useCenter = true,
+                        topLeft = wheelTopLeft,
+                        size = wheelArcSize,
+                        style = Stroke(width = 2.6.dp.toPx())
+                    )
+                    labelPaint.color = BrassBright.toArgb()
+                    labelPaint.textAlign = Paint.Align.RIGHT
+                    labelPaint.alpha = (255f * ghostAlpha).toInt().coerceIn(0, 255)
+                    drawContext.canvas.nativeCanvas.apply {
+                        save()
+                        rotate(origWinnerMid, cx, cy)
+                        drawText(trimmed, cx + wheelR - 14.dp.toPx(), cy + labelPaint.textSize * 0.35f, labelPaint)
+                        restore()
+                    }
+                    labelPaint.alpha = 255
+                }
+            }
+
+            // Deterministic brass dust/spark particles fanning outward from the departing wedge
+            for (spark in EliminationSparks) {
+                val span = (0.88f - spark.delay).coerceAtLeast(0.1f)
+                val p = ((eliminationProgress - spark.delay) / span).coerceIn(0f, 1f)
+                if (p <= 0f || p >= 1f) continue
+                val fadeIn = (p / 0.14f).coerceIn(0f, 1f)
+                val fadeOut = (1f - p).pow(1.6f)
+                val alpha = fadeIn * fadeOut
+                if (alpha <= 0.01f) continue
+
+                val travelEase = 1f - (1f - p).pow(2)
+                val ang = origStart + baseSweep * spark.angleFrac +
+                    (spark.angleFrac - 0.5f) * 8f * travelEase
+                val sparkRad = Math.toRadians(ang.toDouble())
+                val dist = wheelR * spark.radialFrac + spark.speedDp.dp.toPx() * travelEase
+                val px = cx + dist * cos(sparkRad).toFloat()
+                val py = cy + dist * sin(sparkRad).toFloat()
+                val radius = spark.sizeDp.dp.toPx() * (1f - 0.45f * p)
+                val color = if (spark.isIvory) IvoryInk else BrassBright
+
+                drawCircle(
+                    color = color.copy(alpha = alpha),
+                    radius = radius,
+                    center = Offset(px, py)
+                )
+            }
+        }
+
+        // 6. Top brass pointer with shadow & spring kick around pivot
         val ptrTopY = cy - outerR - 11.dp.toPx()
         val ptrBottomY = cy - wheelR + 14.dp.toPx()
         val ptr = Path().apply {
