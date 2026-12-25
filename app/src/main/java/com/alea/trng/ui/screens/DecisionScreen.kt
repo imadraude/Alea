@@ -198,9 +198,11 @@ fun DecisionScreen(
 
             if (reducedMotion) {
                 currentDeg = targetMod
+                yesNoResult = res
                 inFlight = false
                 flipProgress.snapTo(0f)
                 settleProgress.snapTo(1f)
+                haptics.thud()
             } else {
                 val startMod = ((currentDeg % 360f) + 360f) % 360f
                 val delta = (targetMod - startMod + 360f) % 360f
@@ -212,7 +214,9 @@ fun DecisionScreen(
                 rippleProgress.snapTo(1f)
                 flipProgress.snapTo(0f)
                 flipProgress.animateTo(1f, tween(700 + extraPower * 90, easing = LinearEasing))
+                // Commit result right at impact so the medallion & shockwave never flash '?' during settle
                 currentDeg = targetMod
+                yesNoResult = res
                 inFlight = false
                 haptics.thud()
                 launch {
@@ -223,7 +227,6 @@ fun DecisionScreen(
                 settleProgress.animateTo(1f, tween(340, easing = LinearEasing))
             }
 
-            yesNoResult = res
             if (res) yesCount++ else noCount++
             recentYesNo = (listOf(res) + recentYesNo).take(10)
             onRecordHistory(ToolKind.DECISION, if (res) "Так" else "Ні", "Так / Ні")
