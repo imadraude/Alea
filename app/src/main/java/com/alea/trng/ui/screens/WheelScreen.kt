@@ -1006,25 +1006,17 @@ private fun WheelCanvas(
                 )
             )
 
-            // Keep labels upright on the left hemisphere of the wheel
+            // Keep labels firmly printed on their wedge so text never jumps mid-spin
             val midAngle = start + sweep / 2f
-            val normMid = ((midAngle % 360f) + 360f) % 360f
-            val flipText = normMid in 90f..270f
             val rawLabel = options.getOrElse(i) { "" }
             val trimmed = if (rawLabel.length > maxChars) rawLabel.take(maxChars - 1) + "…" else rawLabel
             labelPaint.color = if (i == winningIndex) BrassBright.toArgb() else IvoryInk.toArgb()
+            labelPaint.textAlign = Paint.Align.RIGHT
 
             drawContext.canvas.nativeCanvas.apply {
                 save()
-                if (flipText) {
-                    rotate(midAngle + 180f, cx, cy)
-                    labelPaint.textAlign = Paint.Align.LEFT
-                    drawText(trimmed, cx - wheelR + 14.dp.toPx(), cy + labelPaint.textSize * 0.35f, labelPaint)
-                } else {
-                    rotate(midAngle, cx, cy)
-                    labelPaint.textAlign = Paint.Align.RIGHT
-                    drawText(trimmed, cx + wheelR - 14.dp.toPx(), cy + labelPaint.textSize * 0.35f, labelPaint)
-                }
+                rotate(midAngle, cx, cy)
+                drawText(trimmed, cx + wheelR - 14.dp.toPx(), cy + labelPaint.textSize * 0.35f, labelPaint)
                 restore()
             }
         }
