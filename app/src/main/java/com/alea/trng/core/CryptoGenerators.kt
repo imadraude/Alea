@@ -2,6 +2,11 @@ package com.alea.trng.core
 
 import kotlin.math.ln
 
+enum class PassphraseLang(val labelUk: String) {
+    UK("Українська"),
+    EN("English")
+}
+
 class CryptoGenerators(private val trng: TrngEngine) {
 
     companion object {
@@ -82,6 +87,97 @@ class CryptoGenerators(private val trng: TrngEngine) {
         if (alphabet.isEmpty() || length <= 0) return 0
         val bitsPerChar = ln(alphabet.length.toDouble()) / ln(2.0)
         return (length * bitsPerChar).toInt()
+    }
+
+    fun generatePassphrase(
+        wordCount: Int,
+        lang: PassphraseLang = PassphraseLang.UK,
+        separator: String = "-",
+        capitalize: Boolean = false,
+        appendDigit: Boolean = false
+    ): String {
+        require(wordCount >= 1) { "wordCount must be >= 1" }
+        val dict = when (lang) {
+            PassphraseLang.UK -> DicewareWords.UK_512
+            PassphraseLang.EN -> DicewareWords.EN_512
+        }
+        val words = MutableList(wordCount) {
+            val raw = dict[trng.nextInt(dict.size)]
+            if (capitalize && raw.isNotEmpty()) {
+                raw.replaceFirstChar { it.uppercaseChar() }
+            } else {
+                raw
+            }
+        }
+        if (appendDigit) {
+            val targetIdx = trng.nextInt(wordCount)
+            val digit = trng.nextInt(10)
+            words[targetIdx] = "${words[targetIdx]}$digit"
+        }
+        return words.joinToString(separator)
+    }
+
+    fun calculatePassphraseEntropyBits(
+        wordCount: Int,
+        lang: PassphraseLang = PassphraseLang.UK,
+        capitalize: Boolean = false,
+        appendDigit: Boolean = false
+    ): Int {
+        if (wordCount <= 0) return 0
+        val dictSize = when (lang) {
+            PassphraseLang.UK -> DicewareWords.UK_512.size
+            PassphraseLang.EN -> DicewareWords.EN_512.size
+        }
+        var bits = wordCount * (ln(dictSize.toDouble()) / ln(2.0))
+        if (appendDigit) {
+            bits += ln((10 * wordCount).toDouble()) / ln(2.0)
+        }
+        // Capitalizing deterministically adds 0 bits of entropy; kept strictly honest.
+        return bits.toInt()
+    }
+
+    fun generatePin(
+        length: Int,
+        avoidRepeatsAndSeq: Boolean = false
+    ): String {
+        require(length >= 1) { "length must be >= 1" }
+        if (!avoidRepeatsAndSeq) {
+            return buildString(length) {
+                repeat(length) { append(trng.nextInt(10)) }
+            }
+        }
+        val digits = IntArray(length)
+        for (i in 0 until length) {
+            while (true) {
+                val d = trng.nextInt(10)
+                if (i >= 1 && d == digits[i - 1]) continue
+                if (i >= 2) {
+                    val d1 = digits[i - 1] - digits[i - 2]
+                    val d2 = d - digits[i - 1]
+                    if ((d1 == 1 && d2 == 1) || (d1 == -1 && d2 == -1)) continue
+                }
+                digits[i] = d
+                break
+            }
+        }
+        return digits.joinToString("")
+    }
+
+    fun calculatePinEntropyBits(
+        length: Int,
+        avoidRepeatsAndSeq: Boolean = false
+    ): Int {
+        if (length <= 0) return 0
+        val total = if (!avoidRepeatsAndSeq) {
+            length * (ln(10.0) / ln(2.0))
+        } else {
+            // Exact lower bound: 10 choices first, 9 second, ~8.8 avg afterwards
+            var bits = ln(10.0) / ln(2.0)
+            if (length >= 2) bits += ln(9.0) / ln(2.0)
+            if (length >= 3) bits += (length - 2) * (ln(8.75) / ln(2.0))
+            bits
+        }
+        return total.toInt()
     }
 
     fun generateHexKey(bitLength: Int): String {

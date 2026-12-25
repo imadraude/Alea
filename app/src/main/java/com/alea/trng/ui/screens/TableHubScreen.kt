@@ -20,14 +20,19 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Casino
 import androidx.compose.material.icons.outlined.DonutLarge
+import androidx.compose.material.icons.outlined.Explore
 import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Key
+import androidx.compose.material.icons.outlined.LocalFireDepartment
 import androidx.compose.material.icons.outlined.MonetizationOn
 import androidx.compose.material.icons.outlined.Pin
 import androidx.compose.material.icons.outlined.Psychology
+import androidx.compose.material.icons.outlined.SortByAlpha
 import androidx.compose.material.icons.outlined.Style
+import androidx.compose.material.icons.outlined.TouchApp
 import androidx.compose.material.icons.outlined.Vibration
+import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -181,18 +186,55 @@ fun TableHubScreen(
             ) {
                 FeaturedToolCard(
                     title = "Колесо",
-                    subtitle = "Свій список, оберт пальцем",
+                    subtitle = "Ваги, список, оберт пальцем",
                     onClick = { onSelectTool(ToolKind.WHEEL) },
                     modifier = Modifier.weight(1f),
                     illustration = { WheelMiniGraphic(Modifier.size(56.dp)) }
                 )
                 FeaturedToolCard(
                     title = "Кубики",
-                    subtitle = "d4–d100 і формули",
+                    subtitle = "d4–d100, dF і правила",
                     onClick = { onSelectTool(ToolKind.DICE) },
                     modifier = Modifier.weight(1f),
                     illustration = { D20MiniGraphic(Modifier.size(56.dp)) }
                 )
+            }
+        }
+
+        item {
+            FeltCard(
+                brassAccent = true,
+                elevated = true,
+                onClick = { onSelectTool(ToolKind.FINGERS) },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    FingersMiniGraphic(Modifier.size(52.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Палець-жереб",
+                            style = MaterialTheme.typography.headlineMedium,
+                            color = IvoryInk
+                        )
+                        Text(
+                            text = "Усі кладуть пальці на екран — 1, кілька, групи або черга",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = IvoryMuted,
+                            maxLines = 2
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+                        contentDescription = null,
+                        tint = BrassGold
+                    )
+                }
             }
         }
 
@@ -223,7 +265,7 @@ fun TableHubScreen(
                 ) {
                     GridToolCard(
                         title = "Числа",
-                        subtitle = "Діапазон і вибірки",
+                        subtitle = "Цілі, дійсні, Гаус, дати",
                         icon = Icons.Outlined.Pin,
                         onClick = { onSelectTool(ToolKind.NUMBERS) },
                         modifier = Modifier.weight(1f)
@@ -242,16 +284,54 @@ fun TableHubScreen(
                 ) {
                     GridToolCard(
                         title = "Команди",
-                        subtitle = "Поділ і перемішування",
+                        subtitle = "Групи, пари, Санта",
                         icon = Icons.Outlined.Groups,
                         onClick = { onSelectTool(ToolKind.TEAMS) },
                         modifier = Modifier.weight(1f)
                     )
                     GridToolCard(
                         title = "Ключі",
-                        subtitle = "Пароль, Hex, UUID",
+                        subtitle = "Пароль, фраза, PIN, UUID",
                         icon = Icons.Outlined.Key,
                         onClick = { onSelectTool(ToolKind.CRYPTO) },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    GridToolCard(
+                        title = "Сліпий жереб",
+                        subtitle = "Сірники й ролі по черзі",
+                        icon = Icons.Outlined.VisibilityOff,
+                        onClick = { onSelectTool(ToolKind.LOTTERY) },
+                        modifier = Modifier.weight(1f)
+                    )
+                    GridToolCard(
+                        title = "Таймер-сюрприз",
+                        subtitle = "Прихований час до вибуху",
+                        icon = Icons.Outlined.LocalFireDepartment,
+                        onClick = { onSelectTool(ToolKind.TIMER) },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    GridToolCard(
+                        title = "Літери",
+                        subtitle = "Укр. або латиниця без повторів",
+                        icon = Icons.Outlined.SortByAlpha,
+                        onClick = { onSelectTool(ToolKind.LETTERS) },
+                        modifier = Modifier.weight(1f)
+                    )
+                    GridToolCard(
+                        title = "Стрілка 360°",
+                        subtitle = "Компас і пляшечка",
+                        icon = Icons.Outlined.Explore,
+                        onClick = { onSelectTool(ToolKind.SPINNER) },
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -428,6 +508,11 @@ private fun toolIconForHub(tool: ToolKind): ImageVector = when (tool) {
     ToolKind.DECISION -> Icons.Outlined.Psychology
     ToolKind.TEAMS -> Icons.Outlined.Groups
     ToolKind.CRYPTO -> Icons.Outlined.Key
+    ToolKind.FINGERS -> Icons.Outlined.TouchApp
+    ToolKind.LOTTERY -> Icons.Outlined.VisibilityOff
+    ToolKind.TIMER -> Icons.Outlined.LocalFireDepartment
+    ToolKind.LETTERS -> Icons.Outlined.SortByAlpha
+    ToolKind.SPINNER -> Icons.Outlined.Explore
 }
 
 @Composable
@@ -652,5 +737,30 @@ private fun D20MiniGraphic(modifier: Modifier = Modifier) {
         drawLine(spoke, outer[5], inner[2], sw)
 
         drawCircle(color = IvoryInk, radius = 2.6.dp.toPx(), center = Offset(cx, cy + r * 0.04f))
+    }
+}
+
+@Composable
+private fun FingersMiniGraphic(modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val dots = listOf(
+            Triple(Offset(w * 0.30f, h * 0.34f), 9.dp.toPx(), WheelPalette[1]),
+            Triple(Offset(w * 0.72f, h * 0.30f), 8.dp.toPx(), WheelPalette[3]),
+            Triple(Offset(w * 0.52f, h * 0.68f), 11.dp.toPx(), BrassBright)
+        )
+        dots.forEachIndexed { idx, (pos, r, col) ->
+            if (idx == 2) {
+                drawCircle(color = BrassBright.copy(alpha = 0.25f), radius = r * 1.45f, center = pos)
+            }
+            drawCircle(color = col, radius = r, center = pos)
+            drawCircle(
+                color = if (idx == 2) IvoryInk else BrassGold.copy(alpha = 0.65f),
+                radius = r + 2.dp.toPx(),
+                center = pos,
+                style = Stroke(width = 1.4.dp.toPx())
+            )
+        }
     }
 }

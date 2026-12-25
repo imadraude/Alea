@@ -241,6 +241,69 @@ class TrngEngine(
         return v.toDouble() / (1L shl 53).toDouble()
     }
 
+    /**
+     * Uniform double in [min, max].
+     */
+    fun nextDoubleRange(min: Double, max: Double): Double {
+        require(min <= max) { "min ($min) must be <= max ($max)" }
+        if (min == max) return min
+        return min + (max - min) * nextDouble()
+    }
+
+    /**
+     * Normal (Gaussian) sample via Box-Muller transform.
+     */
+    fun nextGaussian(mean: Double = 0.0, stdDev: Double = 1.0): Double {
+        require(stdDev >= 0.0) { "stdDev must be >= 0" }
+        if (stdDev == 0.0) return mean
+        var u1 = nextDouble()
+        while (u1 <= 1e-12) {
+            u1 = nextDouble()
+        }
+        val u2 = nextDouble()
+        val z0 = kotlin.math.sqrt(-2.0 * kotlin.math.ln(u1)) * kotlin.math.cos(2.0 * Math.PI * u2)
+        return mean + z0 * stdDev
+    }
+
+    /**
+     * Unbiased integer in [min, maxInclusive] for full 64-bit spans (e.g. timestamps).
+     */
+    fun nextLongRange(min: Long, maxInclusive: Long): Long {
+        require(min <= maxInclusive) { "min ($min) must be <= maxInclusive ($maxInclusive)" }
+        if (min == maxInclusive) return min
+        val span = maxInclusive - min + 1L
+        if (span > 0L) {
+            val limit = Long.MAX_VALUE - (Long.MAX_VALUE % span)
+            while (true) {
+                val raw = nextLong64() ushr 1
+                if (raw < limit) {
+                    return min + (raw % span)
+                }
+            }
+        }
+        // Span overflows signed Long (> Long.MAX_VALUE); reject outside range
+        while (true) {
+            val candidate = nextLong64()
+            if (candidate in min..maxInclusive) return candidate
+        }
+    }
+
+    /**
+     * Picks an index proportional to positive integer [weights].
+     */
+    fun pickWeightedIndex(weights: List<Int>): Int {
+        require(weights.isNotEmpty()) { "weights must not be empty" }
+        val normalized = weights.map { it.coerceAtLeast(1).toLong() }
+        val total = normalized.sum()
+        val pick = nextLongRange(0L, total - 1L)
+        var acc = 0L
+        for (i in normalized.indices) {
+            acc += normalized[i]
+            if (pick < acc) return i
+        }
+        return normalized.lastIndex
+    }
+
     fun <T> shuffle(list: MutableList<T>) {
         for (i in list.size - 1 downTo 1) {
             val j = nextInt(i + 1)

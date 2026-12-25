@@ -31,14 +31,19 @@ import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.DeleteSweep
 import androidx.compose.material.icons.outlined.DonutLarge
+import androidx.compose.material.icons.outlined.Explore
 import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.Key
+import androidx.compose.material.icons.outlined.LocalFireDepartment
 import androidx.compose.material.icons.outlined.MonetizationOn
 import androidx.compose.material.icons.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.Pin
 import androidx.compose.material.icons.outlined.Psychology
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.SortByAlpha
 import androidx.compose.material.icons.outlined.Style
+import androidx.compose.material.icons.outlined.TouchApp
+import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -741,5 +746,10 @@ private fun iconForTool(tool: ToolKind): ImageVector {
         ToolKind.DECISION -> Icons.Outlined.Psychology
         ToolKind.TEAMS -> Icons.Outlined.Groups
         ToolKind.CRYPTO -> Icons.Outlined.Key
+        ToolKind.FINGERS -> Icons.Outlined.TouchApp
+        ToolKind.LOTTERY -> Icons.Outlined.VisibilityOff
+        ToolKind.TIMER -> Icons.Outlined.LocalFireDepartment
+        ToolKind.LETTERS -> Icons.Outlined.SortByAlpha
+        ToolKind.SPINNER -> Icons.Outlined.Explore
     }
 }

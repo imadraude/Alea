@@ -1,6 +1,5 @@
 package com.alea.trng.ui.screens
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -8,6 +7,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -16,6 +16,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -52,6 +54,7 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import com.alea.trng.core.CryptoGenerators
+import com.alea.trng.core.PassphraseLang
 import com.alea.trng.core.TrngEngine
 import com.alea.trng.data.HapticsHelper
 import com.alea.trng.data.ToolKind
@@ -80,6 +83,8 @@ import kotlinx.coroutines.launch
 
 private enum class CryptoTab(val label: String) {
     PASSWORD("Пароль"),
+    PASSPHRASE("Фраза"),
+    PIN("PIN"),
     HEX("Hex"),
     UUID("UUID"),
     BASE64("Base64")
@@ -101,6 +106,7 @@ fun CryptoScreen(
     var tabName by rememberSaveable { mutableStateOf(CryptoTab.PASSWORD.name) }
     val tab = remember(tabName) { CryptoTab.entries.firstOrNull { it.name == tabName } ?: CryptoTab.PASSWORD }
 
+    // Password state
     var length by rememberSaveable { mutableIntStateOf(20) }
     var useUpper by rememberSaveable { mutableStateOf(true) }
     var useLower by rememberSaveable { mutableStateOf(true) }
@@ -109,8 +115,24 @@ fun CryptoScreen(
     var excludeAmbiguous by rememberSaveable { mutableStateOf(false) }
     var groupVisually by rememberSaveable { mutableStateOf(true) }
 
+    // Passphrase (Diceware) state
+    var wordCount by rememberSaveable { mutableIntStateOf(6) }
+    var phraseLangName by rememberSaveable { mutableStateOf(PassphraseLang.UK.name) }
+    val phraseLang = remember(phraseLangName) {
+        PassphraseLang.entries.firstOrNull { it.name == phraseLangName } ?: PassphraseLang.UK
+    }
+    var phraseSeparator by rememberSaveable { mutableStateOf("-") }
+    var phraseCapitalize by rememberSaveable { mutableStateOf(false) }
+    var phraseAppendDigit by rememberSaveable { mutableStateOf(true) }
+
+    // PIN state
+    var pinLength by rememberSaveable { mutableIntStateOf(6) }
+    var pinAvoidSeq by rememberSaveable { mutableStateOf(true) }
+
+    // Binary / ID state
     var hexBits by rememberSaveable { mutableIntStateOf(256) }
     var base64Bytes by rememberSaveable { mutableIntStateOf(32) }
+
     var generatedValue by remember { mutableStateOf("") }
     var displayValue by remember { mutableStateOf("") }
     var copiedBanner by remember { mutableStateOf(false) }
@@ -127,28 +149,63 @@ fun CryptoScreen(
             useSymbols = useSymbols,
             excludeAmbiguous = excludeAmbiguous
         )
+        CryptoTab.PASSPHRASE -> generators.generatePassphrase(
+            wordCount = wordCount,
+            lang = phraseLang,
+            separator = phraseSeparator,
+            capitalize = phraseCapitalize,
+            appendDigit = phraseAppendDigit
+        )
+        CryptoTab.PIN -> generators.generatePin(
+            length = pinLength,
+            avoidRepeatsAndSeq = pinAvoidSeq
+        )
         CryptoTab.HEX -> generators.generateHexKey(hexBits)
         CryptoTab.UUID -> generators.generateUuidV4()
         CryptoTab.BASE64 -> generators.generateBase64Bytes(base64Bytes)
     }
 
-    fun formatPasswordForDisplay(raw: String): String {
-        if (!groupVisually || tab != CryptoTab.PASSWORD || raw.length < 8) return raw
-        return raw.chunked(4).joinToString("  ")
+    fun formatForDisplay(raw: String): String {
+        if (tab == CryptoTab.PASSWORD && groupVisually && raw.length >= 8) {
+            return raw.chunked(4).joinToString("  ")
+        }
+        if (tab == CryptoTab.PIN && raw.length >= 6) {
+            return raw.chunked(if (raw.length == 8 || raw.length == 12) 4 else 3).joinToString(" ")
+        }
+        return raw
+    }
+
+    val entropyBits = remember(
+        tab, length, useUpper, useLower, useDigits, useSymbols, excludeAmbiguous,
+        wordCount, phraseLang, phraseCapitalize, phraseAppendDigit,
+        pinLength, pinAvoidSeq, hexBits, base64Bytes
+    ) {
+        when (tab) {
+            CryptoTab.PASSWORD -> generators.calculatePasswordEntropyBits(
+                length, useUpper, useLower, useDigits, useSymbols, excludeAmbiguous
+            )
+            CryptoTab.PASSPHRASE -> generators.calculatePassphraseEntropyBits(
+                wordCount, phraseLang, phraseCapitalize, phraseAppendDigit
+            )
+            CryptoTab.PIN -> generators.calculatePinEntropyBits(pinLength, pinAvoidSeq)
+            CryptoTab.HEX -> hexBits
+            CryptoTab.UUID -> 122
+            CryptoTab.BASE64 -> base64Bytes * 8
+        }
     }
 
     fun generateWithMotion(record: Boolean) {
         if (isScrambling) return
         copiedBanner = false
         val target = buildCurrentValue()
-        if (!record || reducedMotion) {
+        val canScramble = tab != CryptoTab.PASSPHRASE
+        if (!record || reducedMotion || !canScramble) {
             generatedValue = target
             displayValue = target
             if (record) haptics.snap()
         } else {
             scope.launch {
                 isScrambling = true
-                // Subtle left-to-right scramble decode
                 val steps = 5
                 for (s in 1..steps) {
                     val lockedCount = (target.length * s) / steps
@@ -172,14 +229,11 @@ fun CryptoScreen(
         }
 
         if (record) {
-            // Never persist raw passwords, hex keys, or base64 secrets in SharedPreferences history.
+            // Never persist raw secrets in SharedPreferences history.
             val (label, detail) = when (tab) {
-                CryptoTab.PASSWORD -> {
-                    val bits = generators.calculatePasswordEntropyBits(
-                        length, useUpper, useLower, useDigits, useSymbols, excludeAmbiguous
-                    )
-                    "Пароль (не збережено)" to "$length симв. • ~$bits біт"
-                }
+                CryptoTab.PASSWORD -> "Пароль (не збережено)" to "$length симв. • ~$entropyBits біт"
+                CryptoTab.PASSPHRASE -> "Фраза Diceware (не збережено)" to "$wordCount слів (${phraseLang.labelUk}) • ~$entropyBits біт"
+                CryptoTab.PIN -> "PIN-код (не збережено)" to "$pinLength цифр • ~$entropyBits біт"
                 CryptoTab.HEX -> "Hex-ключ (не збережено)" to "$hexBits біт (${hexBits / 8} байт)"
                 CryptoTab.UUID -> "UUID v4" to "RFC 4122"
                 CryptoTab.BASE64 -> "Base64-ключ (не збережено)" to "$base64Bytes байт"
@@ -188,7 +242,11 @@ fun CryptoScreen(
         }
     }
 
-    LaunchedEffect(tab, length, useUpper, useLower, useDigits, useSymbols, excludeAmbiguous, hexBits, base64Bytes) {
+    LaunchedEffect(
+        tab, length, useUpper, useLower, useDigits, useSymbols, excludeAmbiguous,
+        wordCount, phraseLang, phraseSeparator, phraseCapitalize, phraseAppendDigit,
+        pinLength, pinAvoidSeq, hexBits, base64Bytes
+    ) {
         generateWithMotion(record = false)
     }
 
@@ -225,16 +283,23 @@ fun CryptoScreen(
                 .padding(horizontal = 16.dp, vertical = 6.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            AleaSegmentedBar(
-                options = CryptoTab.entries.map { it.label },
-                selectedIndex = CryptoTab.entries.indexOf(tab),
-                onSelect = { idx ->
-                    haptics.tick()
-                    tabName = CryptoTab.entries[idx].name
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                contentPadding = PaddingValues(vertical = 2.dp)
+            ) {
+                items(CryptoTab.entries) { item ->
+                    TactileChip(
+                        text = item.label,
+                        selected = tab == item,
+                        onClick = {
+                            haptics.tick()
+                            tabName = item.name
+                        }
+                    )
                 }
-            )
+            }
 
-            // Output readout card — selectable text + dedicated copy button
+            // Output readout card
             FeltCard(brassAccent = true, elevated = true) {
                 Column(
                     modifier = Modifier
@@ -242,19 +307,13 @@ fun CryptoScreen(
                         .padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    val passwordBits = if (tab == CryptoTab.PASSWORD) {
-                        generators.calculatePasswordEntropyBits(
-                            length, useUpper, useLower, useDigits, useSymbols, excludeAmbiguous
-                        )
-                    } else 0
-
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         val badgeText = when (tab) {
-                            CryptoTab.PASSWORD -> "~$passwordBits біт ентропії"
+                            CryptoTab.PASSWORD, CryptoTab.PASSPHRASE, CryptoTab.PIN -> "~$entropyBits біт ентропії"
                             CryptoTab.HEX -> "$hexBits біт (${hexBits / 8} байт)"
                             CryptoTab.UUID -> "RFC 4122 версія 4"
                             CryptoTab.BASE64 -> "${base64Bytes * 8} біт ($base64Bytes байт)"
@@ -276,11 +335,13 @@ fun CryptoScreen(
                         }
                     }
 
-                    if (tab == CryptoTab.PASSWORD) {
+                    if (tab == CryptoTab.PASSWORD || tab == CryptoTab.PASSPHRASE || tab == CryptoTab.PIN) {
                         val (targetFrac, label, targetColor) = when {
-                            passwordBits < 50 -> Triple(0.25f, "Слабкий", CrimsonSuit)
-                            passwordBits < 80 -> Triple(0.50f, "Середній", AmberWarn)
-                            passwordBits < 120 -> Triple(0.75f, "Надійний", BrassGold)
+                            tab == CryptoTab.PIN && entropyBits < 20 -> Triple(0.25f, "Короткий", AmberWarn)
+                            tab == CryptoTab.PIN -> Triple(0.55f, "Для PIN норм", BrassGold)
+                            entropyBits < 50 -> Triple(0.25f, "Слабкий", CrimsonSuit)
+                            entropyBits < 65 -> Triple(0.50f, "Середній", AmberWarn)
+                            entropyBits < 100 -> Triple(0.78f, "Надійний", BrassGold)
                             else -> Triple(1.0f, "Криптостійкий", EmeraldPulse)
                         }
                         val fillFrac by animateFloatAsState(
@@ -322,10 +383,16 @@ fun CryptoScreen(
                     }
 
                     val coloredText = remember(displayValue, tab, groupVisually) {
-                        val shown = formatPasswordForDisplay(displayValue)
+                        val shown = formatForDisplay(displayValue)
                         buildAnnotatedString {
                             for (ch in shown) {
                                 val c = when {
+                                    tab == CryptoTab.PIN -> BrassBright
+                                    tab == CryptoTab.PASSPHRASE -> when {
+                                        ch.isDigit() -> BrassBright
+                                        ch.isLetter() -> IvoryInk
+                                        else -> EmeraldPulse
+                                    }
                                     tab != CryptoTab.PASSWORD -> BrassBright
                                     ch.isDigit() -> BrassBright
                                     ch.isLetter() || ch == ' ' -> IvoryInk
@@ -348,26 +415,24 @@ fun CryptoScreen(
                     }
 
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Lock,
-                                contentDescription = null,
-                                tint = IvoryMuted,
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Text(
-                                text = if (copiedBanner) "Скопійовано (приховано в системі)" else "Копіюється без пробілів",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (copiedBanner) EmeraldPulse else IvoryMuted
-                            )
-                        }
+                        Icon(
+                            imageVector = Icons.Outlined.Lock,
+                            contentDescription = null,
+                            tint = IvoryMuted,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = when {
+                                copiedBanner -> "Скопійовано (приховано в системі)"
+                                tab == CryptoTab.PASSWORD || tab == CryptoTab.PIN -> "Копіюється без пробілів"
+                                else -> "Офлайн-генерація з пулу ентропії"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (copiedBanner) EmeraldPulse else IvoryMuted
+                        )
                     }
                 }
             }
@@ -418,32 +483,11 @@ fun CryptoScreen(
                                     inactiveTrackColor = TableFeltElevated
                                 )
                             )
-                            CheckRow(
-                                label = "Великі літери (A–Z)",
-                                checked = useUpper,
-                                enabled = !(useUpper && activeCharGroups == 1)
-                            ) { useUpper = it }
-                            CheckRow(
-                                label = "Малі літери (a–z)",
-                                checked = useLower,
-                                enabled = !(useLower && activeCharGroups == 1)
-                            ) { useLower = it }
-                            CheckRow(
-                                label = "Цифри (0–9)",
-                                checked = useDigits,
-                                enabled = !(useDigits && activeCharGroups == 1)
-                            ) { useDigits = it }
-                            CheckRow(
-                                label = "Спецсимволи (!@#…)",
-                                checked = useSymbols,
-                                enabled = !(useSymbols && activeCharGroups == 1)
-                            ) { useSymbols = it }
-                            CheckRow(
-                                label = "Без схожих (0, O, 1, l, I)",
-                                checked = excludeAmbiguous,
-                                enabled = true
-                            ) { excludeAmbiguous = it }
-
+                            CheckRow("Великі літери (A–Z)", useUpper, !(useUpper && activeCharGroups == 1)) { useUpper = it }
+                            CheckRow("Малі літери (a–z)", useLower, !(useLower && activeCharGroups == 1)) { useLower = it }
+                            CheckRow("Цифри (0–9)", useDigits, !(useDigits && activeCharGroups == 1)) { useDigits = it }
+                            CheckRow("Спецсимволи (!@#…)", useSymbols, !(useSymbols && activeCharGroups == 1)) { useSymbols = it }
+                            CheckRow("Без схожих (0, O, 1, l, I)", excludeAmbiguous, true) { excludeAmbiguous = it }
                             if (activeCharGroups == 1) {
                                 Text(
                                     text = "Щонайменше одна група символів має лишатися активною",
@@ -451,22 +495,116 @@ fun CryptoScreen(
                                     color = IvoryMuted
                                 )
                             }
-
                             Spacer(Modifier.height(2.dp))
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Text(
-                                    text = "Розділяти по 4 символи",
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    color = IvoryInk
-                                )
-                                AleaSwitch(
-                                    checked = groupVisually,
-                                    onCheckedChange = { groupVisually = it }
-                                )
+                                Text("Розділяти по 4 символи", style = MaterialTheme.typography.bodyLarge, color = IvoryInk)
+                                AleaSwitch(checked = groupVisually, onCheckedChange = { groupVisually = it })
+                            }
+                        }
+                    }
+                }
+
+                CryptoTab.PASSPHRASE -> {
+                    FeltCard {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text("Словник (512 слів, 9 біт/слово)", style = MaterialTheme.typography.titleMedium, color = IvoryInk)
+                            AleaSegmentedBar(
+                                options = PassphraseLang.entries.map { it.labelUk },
+                                selectedIndex = PassphraseLang.entries.indexOf(phraseLang),
+                                onSelect = {
+                                    phraseLangName = PassphraseLang.entries[it].name
+                                    haptics.tick()
+                                }
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("Кількість слів", style = MaterialTheme.typography.bodyLarge, color = IvoryInk)
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    IconButton(
+                                        onClick = { if (wordCount > 4) { wordCount--; haptics.tick() } },
+                                        enabled = wordCount > 4,
+                                        modifier = Modifier.size(48.dp)
+                                    ) {
+                                        Icon(Icons.Outlined.Remove, "Менше", tint = if (wordCount > 4) IvoryInk else IvoryMuted.copy(alpha = 0.35f))
+                                    }
+                                    Text("$wordCount", style = MonoReadoutMedium, color = BrassBright, modifier = Modifier.padding(horizontal = 4.dp))
+                                    IconButton(
+                                        onClick = { if (wordCount < 10) { wordCount++; haptics.tick() } },
+                                        enabled = wordCount < 10,
+                                        modifier = Modifier.size(48.dp)
+                                    ) {
+                                        Icon(Icons.Outlined.Add, "Більше", tint = if (wordCount < 10) BrassGold else IvoryMuted.copy(alpha = 0.35f))
+                                    }
+                                }
+                            }
+                            Text("Роздільник", style = MaterialTheme.typography.labelMedium, color = IvoryMuted)
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                listOf("-" to "−", " " to "Пробіл", "_" to "_", "." to ".").forEach { (sep, lbl) ->
+                                    TactileChip(
+                                        text = lbl,
+                                        selected = phraseSeparator == sep,
+                                        onClick = { phraseSeparator = sep; haptics.tick() },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text("Велика перша літера", style = MaterialTheme.typography.bodyLarge, color = IvoryInk)
+                                AleaSwitch(checked = phraseCapitalize, onCheckedChange = { phraseCapitalize = it })
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text("Додати випадкову цифру", style = MaterialTheme.typography.bodyLarge, color = IvoryInk)
+                                AleaSwitch(checked = phraseAppendDigit, onCheckedChange = { phraseAppendDigit = it })
+                            }
+                        }
+                    }
+                }
+
+                CryptoTab.PIN -> {
+                    FeltCard {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text("Довжина PIN-коду", style = MaterialTheme.typography.titleMedium, color = IvoryInk)
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                listOf(4, 6, 8, 12).forEach { n ->
+                                    TactileChip(
+                                        text = "$n",
+                                        selected = pinLength == n,
+                                        onClick = { pinLength = n; haptics.tick() },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("Без повторів і 123/321", style = MaterialTheme.typography.bodyLarge, color = IvoryInk)
+                                    Text("Уникає однакових цифр поруч і послідовностей", style = MaterialTheme.typography.labelSmall, color = IvoryMuted)
+                                }
+                                AleaSwitch(checked = pinAvoidSeq, onCheckedChange = { pinAvoidSeq = it })
                             }
                         }
                     }

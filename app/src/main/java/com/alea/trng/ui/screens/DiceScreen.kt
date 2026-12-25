@@ -78,6 +78,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.alea.trng.core.DiceEngine
 import com.alea.trng.core.DiceRollResult
+import com.alea.trng.core.DiceRule
 import com.alea.trng.core.DiceSpec
 import com.alea.trng.core.DieRoll
 import com.alea.trng.core.DieType
@@ -138,6 +139,10 @@ fun DiceScreen(
         }
     }
     var modifierVal by rememberSaveable { mutableIntStateOf(0) }
+    var ruleName by rememberSaveable { mutableStateOf(DiceRule.NORMAL.name) }
+    val activeRule = remember(ruleName) {
+        DiceRule.entries.firstOrNull { it.name == ruleName } ?: DiceRule.NORMAL
+    }
     var activePresetId by rememberSaveable { mutableStateOf(initialPreset?.id) }
     var displayedResult by remember { mutableStateOf<DiceRollResult?>(null) }
     var restingTilts by remember { mutableStateOf<List<Float>>(emptyList()) }
@@ -153,9 +158,13 @@ fun DiceScreen(
         DieType.entries.forEach { counts[it] = 0 }
         var mod = 0
         var total = 0
+        var rule = DiceRule.NORMAL
         for (token in preset.items) {
             if (token.startsWith("MOD:")) {
                 mod = token.removePrefix("MOD:").toIntOrNull() ?: 0
+            } else if (token.startsWith("RULE:")) {
+                val rName = token.removePrefix("RULE:")
+                rule = DiceRule.entries.firstOrNull { it.name == rName } ?: DiceRule.NORMAL
             } else if (token.contains(":")) {
                 val (dStr, cStr) = token.split(":")
                 val type = DieType.entries.firstOrNull { it.name == dStr }
@@ -169,6 +178,7 @@ fun DiceScreen(
         }
         if (counts.values.sum() == 0) counts[DieType.D6] = 2
         modifierVal = mod
+        ruleName = rule.name
         activePresetId = preset.id
     }
 
@@ -197,7 +207,7 @@ fun DiceScreen(
             isRolling = true
             haptics.snap()
 
-            val finalRes = engine.roll(specs, modifierVal)
+            val finalRes = engine.roll(specs, modifierVal, activeRule)
             val newTilts = List(finalRes.rolls.size) {
                 (trng.nextDouble().toFloat() * 2f - 1f) * 8f
             }
@@ -225,11 +235,19 @@ fun DiceScreen(
                 haptics.thud()
             }
 
-            val breakdown = finalRes.rolls.joinToString(", ") { "${it.type.label}:${it.value}" }
+            val breakdown = finalRes.rolls.joinToString(", ") {
+                val flag = when {
+                    it.isDropped -> " [відкин.]"
+                    it.isExploded -> "!"
+                    else -> ""
+                }
+                "${it.type.label}:${it.displayValue}$flag"
+            }
+            val altNote = finalRes.altTotal?.let { " • відкинута спроба: $it" }.orEmpty()
             onRecordHistory(
                 ToolKind.DICE,
                 "Сума: ${finalRes.total}",
-                "${finalRes.formulaText()} ($breakdown)"
+                "${finalRes.formulaText()} ($breakdown)$altNote"
             )
             isRolling = false
         }
@@ -366,12 +384,13 @@ fun DiceScreen(
                         }
 
                         // Always keep breakdown slot measured so the card never jumps up/down during a roll
+                        val altNote = res.altTotal?.let { "\nВідкинута спроба: $it" }.orEmpty()
                         Text(
-                            text = buildGroupBreakdown(res),
+                            text = buildGroupBreakdown(res) + altNote,
                             style = MonoReadoutMedium,
                             color = IvoryMuted,
                             textAlign = TextAlign.Center,
-                            maxLines = 2,
+                            maxLines = 3,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -446,6 +465,23 @@ fun DiceScreen(
                         }
                     }
 
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        DiceRule.entries.forEach { rule ->
+                            TactileChip(
+                                text = rule.labelUk,
+                                selected = activeRule == rule,
+                                onClick = {
+                                    ruleName = rule.name
+                                    activePresetId = null
+                                    haptics.tick()
+                                }
+                            )
+                        }
+                    }
+
                     AnimatedVisibility(visible = activeSpecs.isNotEmpty()) {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             activeSpecs.forEach { type ->
@@ -460,7 +496,7 @@ fun DiceScreen(
                                     horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
                                     Text(
-                                        text = "${type.label} (${type.sides} граней)",
+                                        text = if (type.isFudge) "dF (Fate: −, ○, +)" else "${type.label} (${type.sides} граней)",
                                         style = MaterialTheme.typography.bodyLarge,
                                         color = IvoryInk
                                     )
@@ -553,6 +589,7 @@ fun DiceScreen(
                         DieType.entries.forEach { counts[it] = 0 }
                         counts[DieType.D6] = 2
                         modifierVal = 0
+                        ruleName = DiceRule.NORMAL.name
                         activePresetId = null
                         displayedResult = null
                         restingTilts = emptyList()
@@ -560,7 +597,7 @@ fun DiceScreen(
                     }
                 )
                 BrassButton(
-                    text = "Кинути ${buildFormulaPreview(counts, modifierVal)}",
+                    text = "Кинути ${buildFormulaPreview(counts, modifierVal, activeRule)}",
                     onClick = ::rollDice,
                     enabled = totalDiceCount > 0 && !isRolling,
                     modifier = Modifier.weight(1f)
@@ -594,6 +631,9 @@ fun DiceScreen(
                             if (c > 0) tokens.add("${t.name}:$c")
                         }
                         tokens.add("MOD:$modifierVal")
+                        if (activeRule != DiceRule.NORMAL) {
+                            tokens.add("RULE:${activeRule.name}")
+                        }
                         val newPreset = SavedPreset(
                             id = "dice_${System.currentTimeMillis()}",
                             category = PresetCategory.DICE,
@@ -678,7 +718,8 @@ private fun SettlingDieItem(
     val ty = startY * (1f - p)
     val scale = 1f + (startScale - 1f) * (1f - p)
     val rot = targetTilt + startRotOffset * (1f - p)
-    val alpha = (p * 2.2f).coerceIn(0f, 1f)
+    val baseAlpha = if (roll.isDropped) 0.42f else 1f
+    val alpha = (p * 2.2f).coerceIn(0f, 1f) * baseAlpha
     val liftNorm = (1f - p).coerceIn(0f, 1f)
     val shadowScale = 1f + liftNorm * 0.25f
     val shadowAlpha = (0.44f - liftNorm * 0.28f).coerceIn(0.10f, 0.44f)
@@ -700,7 +741,12 @@ private fun SettlingDieItem(
                     this.alpha = alpha
                 }
                 .semantics {
-                    contentDescription = "${roll.type.label}: ${roll.value}"
+                    contentDescription = "${roll.type.label}: ${roll.displayValue}" +
+                        when {
+                            roll.isDropped -> " (відкинуто)"
+                            roll.isExploded -> " (вибух)"
+                            else -> ""
+                        }
                 }
         )
         Box(
@@ -716,14 +762,24 @@ private fun buildGroupBreakdown(res: DiceRollResult): String {
     val grouped = res.rolls.groupBy { it.type }
     val parts = grouped.entries.map { (type, rolls) ->
         if (rolls.size == 1) {
-            "${type.label}: ${rolls.first().value}"
+            val r = rolls.first()
+            val suffix = if (r.isExploded) "!" else ""
+            "${type.label}: ${r.displayValue}$suffix"
         } else {
-            val sum = rolls.sumOf { it.value }
-            "${rolls.size}${type.label}: $sum (${rolls.joinToString("+") { it.value.toString() }})"
+            val sum = rolls.filterNot { it.isDropped }.sumOf { it.value }
+            val listStr = rolls.joinToString("+") { r ->
+                when {
+                    r.isDropped -> "(${r.displayValue})"
+                    r.isExploded -> "${r.displayValue}!"
+                    else -> r.displayValue
+                }
+            }
+            "${rolls.size}${type.label}: $sum ($listStr)"
         }
     }.toMutableList()
     if (res.modifier > 0) parts.add("+${res.modifier}")
     else if (res.modifier < 0) parts.add("${res.modifier}")
+    if (res.rule != DiceRule.NORMAL) parts.add(0, res.rule.labelUk)
     return parts.joinToString(" • ")
 }
 
@@ -739,6 +795,8 @@ private fun DieVisualCard(
     val isCritMax = (roll.type == DieType.D20 || roll.type == DieType.D100) && roll.value == roll.type.sides
     val isCritMin = roll.type == DieType.D20 && roll.value == 1
     val rimColor = when {
+        roll.isExploded -> Color(0xFFE09F3E)
+        roll.isDropped -> IvoryMuted.copy(alpha = 0.45f)
         isCritMax -> BrassBright
         isCritMin -> CrimsonSuit
         else -> BrassGold
@@ -879,13 +937,36 @@ private fun DieVisualCard(
                     drawCircle(color = rimColor.copy(alpha = 0.32f), radius = r * 0.78f, center = Offset(cx, cy), style = Stroke(width = 1.dp.toPx()))
                     drawCircle(color = rimColor, radius = r, center = Offset(cx, cy), style = Stroke(width = 1.9.dp.toPx()))
                 }
+                DieType.DF -> {
+                    val corner = CornerRadius(13.dp.toPx(), 13.dp.toPx())
+                    val fill = Brush.linearGradient(
+                        colors = listOf(Color(0xFF2B5444), Color(0xFF142720)),
+                        start = Offset(pad, pad),
+                        end = Offset(w - pad, h - pad)
+                    )
+                    drawRoundRect(
+                        brush = fill,
+                        topLeft = Offset(pad, pad),
+                        size = Size(w - pad * 2, h - pad * 2),
+                        cornerRadius = corner
+                    )
+                    drawRoundRect(
+                        color = rimColor,
+                        topLeft = Offset(pad, pad),
+                        size = Size(w - pad * 2, h - pad * 2),
+                        cornerRadius = corner,
+                        style = Stroke(width = 1.9.dp.toPx())
+                    )
+                }
             }
         }
         if (roll.type != DieType.D6 && showFace) {
             Text(
-                text = roll.value.toString(),
+                text = roll.displayValue + if (roll.isExploded) "!" else "",
                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                 color = when {
+                    roll.type.isFudge && roll.value == 1 -> Color(0xFF34B37E)
+                    roll.type.isFudge && roll.value == -1 -> CrimsonSuit
                     isCritMax -> BrassBright
                     isCritMin -> CrimsonSuit
                     else -> IvoryInk
@@ -936,14 +1017,19 @@ private fun polygonPath(cx: Float, cy: Float, r: Float, sides: Int): Path {
     return path
 }
 
-private fun buildFormulaPreview(counts: Map<DieType, Int>, mod: Int): String {
+private fun buildFormulaPreview(
+    counts: Map<DieType, Int>,
+    mod: Int,
+    rule: DiceRule = DiceRule.NORMAL
+): String {
     val parts = DieType.entries.mapNotNull { t ->
         val c = counts[t] ?: 0
         if (c > 0) "${c}${t.label}" else null
     }.joinToString(" + ").ifEmpty { "0" }
-    return when {
+    val withMod = when {
         mod > 0 -> "$parts + $mod"
         mod < 0 -> "$parts - ${-mod}"
         else -> parts
     }
+    return if (rule.shortTag.isNotEmpty()) "$withMod ${rule.shortTag}" else withMod
 }

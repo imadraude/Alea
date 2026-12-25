@@ -62,11 +62,16 @@ import com.alea.trng.ui.screens.CryptoScreen
 import com.alea.trng.ui.screens.DecisionScreen
 import com.alea.trng.ui.screens.DiceScreen
 import com.alea.trng.ui.screens.EntropyLabScreen
+import com.alea.trng.ui.screens.FingerRouletteScreen
 import com.alea.trng.ui.screens.HistoryScreen
+import com.alea.trng.ui.screens.LettersScreen
+import com.alea.trng.ui.screens.LotsScreen
 import com.alea.trng.ui.screens.NumbersScreen
 import com.alea.trng.ui.screens.PresetsScreen
+import com.alea.trng.ui.screens.SpinnerScreen
 import com.alea.trng.ui.screens.TableHubScreen
 import com.alea.trng.ui.screens.TeamsScreen
+import com.alea.trng.ui.screens.TimerBombScreen
 import com.alea.trng.ui.screens.WheelScreen
 import com.alea.trng.ui.theme.AleaMotion
 import com.alea.trng.ui.theme.BrassBright
@@ -324,6 +329,36 @@ fun AleaApp(
                                 onBack = onBack
                             )
                             ToolKind.CRYPTO -> CryptoScreen(
+                                trng = trng,
+                                haptics = haptics,
+                                onRecordHistory = recordHistory,
+                                onBack = onBack
+                            )
+                            ToolKind.FINGERS -> FingerRouletteScreen(
+                                trng = trng,
+                                haptics = haptics,
+                                onRecordHistory = recordHistory,
+                                onBack = onBack
+                            )
+                            ToolKind.LOTTERY -> LotsScreen(
+                                trng = trng,
+                                haptics = haptics,
+                                onRecordHistory = recordHistory,
+                                onBack = onBack
+                            )
+                            ToolKind.TIMER -> TimerBombScreen(
+                                trng = trng,
+                                haptics = haptics,
+                                onRecordHistory = recordHistory,
+                                onBack = onBack
+                            )
+                            ToolKind.LETTERS -> LettersScreen(
+                                trng = trng,
+                                haptics = haptics,
+                                onRecordHistory = recordHistory,
+                                onBack = onBack
+                            )
+                            ToolKind.SPINNER -> SpinnerScreen(
                                 trng = trng,
                                 haptics = haptics,
                                 onRecordHistory = recordHistory,

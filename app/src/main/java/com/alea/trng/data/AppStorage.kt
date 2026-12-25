@@ -20,7 +20,12 @@ enum class ToolKind(val titleUk: String) {
     NUMBERS("Числа"),
     DECISION("Рішення"),
     TEAMS("Команди"),
-    CRYPTO("Ключі")
+    CRYPTO("Ключі"),
+    FINGERS("Палець-жереб"),
+    LOTTERY("Сліпий жереб"),
+    TIMER("Таймер-сюрприз"),
+    LETTERS("Літери"),
+    SPINNER("Стрілка 360°")
 }
 
 data class HistoryEntry(
@@ -42,7 +47,8 @@ data class SavedPreset(
     val id: String,
     val category: PresetCategory,
     val name: String,
-    val items: List<String>
+    val items: List<String>,
+    val weights: List<Int> = emptyList()
 )
 
 class AppStorage(context: Context) {
@@ -206,12 +212,23 @@ class AppStorage(context: Context) {
                                 add(itemsArr.optString(j))
                             }
                         }
+                        val weightsArr = o.optJSONArray("weights")
+                        val weights = if (weightsArr != null) {
+                            buildList(weightsArr.length()) {
+                                for (j in 0 until weightsArr.length()) {
+                                    add(weightsArr.optInt(j, 1).coerceIn(1, 10))
+                                }
+                            }
+                        } else {
+                            emptyList()
+                        }
                         add(
                             SavedPreset(
                                 id = o.optString("id"),
                                 category = cat,
                                 name = o.optString("name"),
-                                items = items
+                                items = items,
+                                weights = weights
                             )
                         )
                     }
@@ -286,6 +303,9 @@ class AppStorage(context: Context) {
                         put("cat", p.category.name)
                         put("name", p.name)
                         put("items", JSONArray(p.items))
+                        if (p.weights.isNotEmpty()) {
+                            put("weights", JSONArray(p.weights))
+                        }
                     }
                 )
             }

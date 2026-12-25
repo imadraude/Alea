@@ -344,20 +344,40 @@ fun PresetsScreen(
 private fun formatPresetSummary(preset: SavedPreset): String {
     return when (preset.category) {
         PresetCategory.DICE -> {
+            var ruleTag = ""
             val parts = preset.items.mapNotNull { token ->
                 when {
+                    token.startsWith("RULE:") -> {
+                        val r = token.removePrefix("RULE:")
+                        ruleTag = when (r) {
+                            "ADVANTAGE" -> " (перевага)"
+                            "DISADVANTAGE" -> " (завада)"
+                            "DROP_LOWEST" -> " (без мін.)"
+                            "EXPLODING" -> " (вибух!)"
+                            else -> ""
+                        }
+                        null
+                    }
                     token.startsWith("MOD:") -> {
                         val m = token.removePrefix("MOD:").toIntOrNull() ?: 0
                         if (m > 0) "+$m" else if (m < 0) "$m" else null
                     }
                     token.contains(":") -> {
                         val (d, c) = token.split(":")
-                        "${c}${d.lowercase()}"
+                        val label = if (d == "DF") "dF" else d.lowercase()
+                        "${c}${label}"
                     }
                     else -> null
                 }
             }
-            parts.joinToString(" + ").ifEmpty { "Набір кубиків" }
+            (parts.joinToString(" + ") + ruleTag).ifEmpty { "Набір кубиків" }
+        }
+        PresetCategory.WHEEL -> {
+            val formatted = preset.items.mapIndexed { i, item ->
+                val w = preset.weights.getOrElse(i) { 1 }
+                if (w > 1) "$item ×$w" else item
+            }
+            "${ukCount(preset.items.size, "позиція", "позиції", "позицій")}: ${formatted.joinToString(", ")}"
         }
         else -> "${ukCount(preset.items.size, "позиція", "позиції", "позицій")}: ${preset.items.joinToString(", ")}"
     }
@@ -483,7 +503,8 @@ private fun PresetEditorDialog(
                                 id = initialPreset?.id ?: "custom_${System.currentTimeMillis()}",
                                 category = category,
                                 name = cleanName,
-                                items = items
+                                items = items,
+                                weights = if (category == PresetCategory.WHEEL) initialPreset?.weights.orEmpty().take(items.size) else emptyList()
                             )
                         )
                     }
@@ -511,7 +532,7 @@ private fun parseDiceFormulaStrict(input: String): DiceParseResult {
     if (cleaned.isEmpty()) {
         return DiceParseResult(emptyList(), "", "Введи формулу, напр. 2d6 + 3")
     }
-    val tokenRegex = Regex("([+-]?)(\\d*)d(\\d+)|([+-]?)(\\d+)", RegexOption.IGNORE_CASE)
+    val tokenRegex = Regex("([+-]?)(\\d*)d(f|\\d+)|([+-]?)(\\d+)", RegexOption.IGNORE_CASE)
     val allowedSides = setOf(4, 6, 8, 10, 12, 20, 100)
     val tokens = mutableListOf<String>()
     val previewParts = mutableListOf<String>()
@@ -531,19 +552,31 @@ private fun parseDiceFormulaStrict(input: String): DiceParseResult {
             }
             val countStr = m.groups[2]?.value.orEmpty()
             val count = if (countStr.isEmpty()) 1 else countStr.toIntOrNull() ?: 0
-            val sides = sidesStr.toIntOrNull() ?: 0
-            if (sides !in allowedSides) {
-                return DiceParseResult(emptyList(), "", "Підтримуються грані: d4, d6, d8, d10, d12, d20, d100")
+            if (sidesStr.equals("f", ignoreCase = true)) {
+                if (count <= 0) {
+                    return DiceParseResult(emptyList(), "", "Кількість кубиків має бути ≥ 1")
+                }
+                totalDice += count
+                if (totalDice > 24) {
+                    return DiceParseResult(emptyList(), "", "Максимум 24 кубики в одному наборі")
+                }
+                tokens.add("DF:$count")
+                previewParts.add("${count}dF")
+            } else {
+                val sides = sidesStr.toIntOrNull() ?: 0
+                if (sides !in allowedSides) {
+                    return DiceParseResult(emptyList(), "", "Підтримуються грані: d4, d6, d8, d10, d12, d20, d100, dF")
+                }
+                if (count <= 0) {
+                    return DiceParseResult(emptyList(), "", "Кількість кубиків має бути ≥ 1")
+                }
+                totalDice += count
+                if (totalDice > 24) {
+                    return DiceParseResult(emptyList(), "", "Максимум 24 кубики в одному наборі")
+                }
+                tokens.add("D$sides:$count")
+                previewParts.add("${count}d$sides")
             }
-            if (count <= 0) {
-                return DiceParseResult(emptyList(), "", "Кількість кубиків має бути ≥ 1")
-            }
-            totalDice += count
-            if (totalDice > 24) {
-                return DiceParseResult(emptyList(), "", "Максимум 24 кубики в одному наборі")
-            }
-            tokens.add("D$sides:$count")
-            previewParts.add("${count}d$sides")
         } else {
             val sign = m.groups[4]?.value.orEmpty()
             val num = m.groups[5]?.value?.toIntOrNull() ?: 0

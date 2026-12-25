@@ -202,6 +202,12 @@ fun WheelScreen(
         )
     }
     var options by remember { mutableStateOf(baseOptions) }
+    var baseWeights by remember {
+        mutableStateOf(
+            normalizeWeights(initialPreset?.weights ?: wheelPresets.firstOrNull { it.category == PresetCategory.WHEEL }?.weights.orEmpty(), baseOptions.size)
+        )
+    }
+    var optionWeights by remember { mutableStateOf(baseWeights) }
     var optionColorIndices by remember { mutableStateOf(List(baseOptions.size) { it }) }
 
     var removeWinner by rememberSaveable { mutableStateOf(false) }
@@ -219,8 +225,10 @@ fun WheelScreen(
     val pointerKick = remember { Animatable(0f) }
     val eliminationProgress = remember { Animatable(0f) }
 
-    fun applyFreshOptions(nextItems: List<String>) {
+    fun applyFreshOptions(nextItems: List<String>, nextWeights: List<Int> = emptyList()) {
+        val normW = normalizeWeights(nextWeights, nextItems.size)
         options = nextItems
+        optionWeights = normW
         optionColorIndices = List(nextItems.size) { it }
         lastWinner = null
         winningIndex = -1
@@ -234,7 +242,8 @@ fun WheelScreen(
             activePresetId = initialPreset.id
             activePresetName = initialPreset.name
             baseOptions = initialPreset.items
-            applyFreshOptions(initialPreset.items)
+            baseWeights = normalizeWeights(initialPreset.weights, initialPreset.items.size)
+            applyFreshOptions(initialPreset.items, baseWeights)
         }
     }
 
@@ -246,16 +255,26 @@ fun WheelScreen(
     }
 
     // Physical pointer kick + haptic tick every time a divider passes top pointer (270 deg)
-    LaunchedEffect(options) {
+    LaunchedEffect(options, optionWeights) {
         var prevBucket = -1
         snapshotFlow { wheelRotation.value }.collectLatest { rot ->
             if (!isSpinning || options.isEmpty()) {
                 prevBucket = -1
                 return@collectLatest
             }
-            val sweep = 360f / options.size
+            val weights = normalizeWeights(optionWeights, options.size)
+            val totalW = weights.sum().toFloat().coerceAtLeast(1f)
             val rel = ((270f - rot) % 360f + 360f) % 360f
-            val bucket = floor(rel / sweep).toInt()
+            val targetPos = (rel / 360f) * totalW
+            var acc = 0f
+            var bucket = 0
+            for (i in weights.indices) {
+                acc += weights[i]
+                if (targetPos < acc) {
+                    bucket = i
+                    break
+                }
+            }
             if (prevBucket != -1 && bucket != prevBucket) {
                 haptics.tick()
                 if (!reducedMotion) {
@@ -278,15 +297,19 @@ fun WheelScreen(
     fun spinWheel(directionSign: Float = 1f, extraBoostTurns: Int = 0) {
         if (isBusy || options.size < 2) return
         val currentOptions = options
+        val currentWeights = normalizeWeights(optionWeights, currentOptions.size)
         val currentColors = optionColorIndices
+        val totalW = currentWeights.sum().toFloat().coerceAtLeast(1f)
         scope.launch {
             isSpinning = true
             winningIndex = -1
             eliminatingIndex = -1
-            val winnerIdx = trng.nextInt(currentOptions.size)
-            val sweep = 360f / currentOptions.size
-            val innerOffset = (0.16f + trng.nextDouble().toFloat() * 0.68f) * sweep
-            val segAngle = winnerIdx * sweep + innerOffset
+            val winnerIdx = trng.pickWeightedIndex(currentWeights)
+            val winnerSweep = 360f * (currentWeights[winnerIdx] / totalW)
+            var startOffset = 0f
+            for (i in 0 until winnerIdx) startOffset += 360f * (currentWeights[i] / totalW)
+            val innerOffset = (0.16f + trng.nextDouble().toFloat() * 0.68f) * winnerSweep
+            val segAngle = startOffset + innerOffset
             val desiredMod = ((270f - segAngle) % 360f + 360f) % 360f
             val currentMod = ((wheelRotation.value % 360f) + 360f) % 360f
 
@@ -315,25 +338,31 @@ fun WheelScreen(
             winningIndex = winnerIdx
             winnerSeq++
             haptics.celebrate()
+            val wLabel = if (currentWeights[winnerIdx] > 1) " (вага ×${currentWeights[winnerIdx]})" else ""
             onRecordHistory(
                 ToolKind.WHEEL,
                 winner,
-                "${activePresetName ?: "Вільне колесо"} • із ${currentOptions.size}"
+                "${activePresetName ?: "Вільне колесо"} • із ${currentOptions.size}$wLabel"
             )
             isSpinning = false
 
             if (removeWinner && currentOptions.size > 2) {
                 val count = currentOptions.size
                 val nextOptions = currentOptions.filterIndexed { i, _ -> i != winnerIdx }
+                val nextWeights = currentWeights.filterIndexed { i, _ -> i != winnerIdx }
                 val nextColors = List(count) { i -> currentColors.getOrElse(i) { i } }
                     .filterIndexed { i, _ -> i != winnerIdx }
-                val winnerMid = wheelRotation.value + (winnerIdx + 0.5f) * sweep
+                val winnerMid = wheelRotation.value + startOffset + winnerSweep / 2f
                 val newStartIdx = if (winnerIdx < count - 1) winnerIdx else 0
-                val nextRotation = winnerMid - newStartIdx * (360f / nextOptions.size)
+                val nextTotalW = nextWeights.sum().toFloat().coerceAtLeast(1f)
+                var nextOffset = 0f
+                for (i in 0 until newStartIdx) nextOffset += 360f * (nextWeights[i] / nextTotalW)
+                val nextRotation = winnerMid - nextOffset
 
                 if (reducedMotion) {
                     wheelRotation.snapTo(nextRotation)
                     options = nextOptions
+                    optionWeights = nextWeights
                     optionColorIndices = nextColors
                     winningIndex = -1
                 } else {
@@ -352,6 +381,7 @@ fun WheelScreen(
                     )
                     wheelRotation.snapTo(nextRotation)
                     options = nextOptions
+                    optionWeights = nextWeights
                     optionColorIndices = nextColors
                     winningIndex = -1
                     eliminatingIndex = -1
@@ -374,11 +404,12 @@ fun WheelScreen(
     }
 
     val wasTrimmed = options.size < baseOptions.size
+    val hasCustomWeights = remember(optionWeights) { optionWeights.any { it > 1 } }
 
     Column(modifier = modifier.fillMaxSize()) {
         ToolTopBar(
             title = "Колесо фортуни",
-            subtitle = "${ukCount(options.size, "сектор", "сектори", "секторів")} • ${activePresetName ?: "Вільне колесо"}",
+            subtitle = "${ukCount(options.size, "сектор", "сектори", "секторів")}${if (hasCustomWeights) " • з вагами" else ""} • ${activePresetName ?: "Вільне колесо"}",
             onBack = onBack,
             actions = {
                 IconButton(
@@ -429,7 +460,8 @@ fun WheelScreen(
                                     activePresetId = preset.id
                                     activePresetName = preset.name
                                     baseOptions = preset.items
-                                    applyFreshOptions(preset.items)
+                                    baseWeights = normalizeWeights(preset.weights, preset.items.size)
+                                    applyFreshOptions(preset.items, baseWeights)
                                 }
                             }
                         )
@@ -501,6 +533,7 @@ fun WheelScreen(
             ) {
                 WheelCanvas(
                     options = options,
+                    weights = normalizeWeights(optionWeights, options.size),
                     colorIndices = optionColorIndices,
                     rotationDegrees = wheelRotation.value,
                     pointerAngle = pointerKick.value,
@@ -558,7 +591,7 @@ fun WheelScreen(
                     TextButton(
                         enabled = !isBusy,
                         onClick = {
-                            applyFreshOptions(baseOptions)
+                            applyFreshOptions(baseOptions, baseWeights)
                             haptics.snap()
                         }
                     ) {
@@ -625,11 +658,13 @@ fun WheelScreen(
                 isCreateNew = isCreate,
                 initialName = if (isCreate) "" else activePresetName.orEmpty(),
                 initialOptions = if (isCreate) listOf("Варіант 1", "Варіант 2", "Варіант 3") else options,
+                initialWeights = if (isCreate) listOf(1, 1, 1) else normalizeWeights(optionWeights, options.size),
                 hasExistingPreset = !isCreate && activePresetId != null &&
                     wheelPresets.any { it.id == activePresetId && it.category == PresetCategory.WHEEL },
-                onApplyOnly = { updated ->
+                onApplyOnly = { updated, updatedW ->
                     baseOptions = updated
-                    applyFreshOptions(updated)
+                    baseWeights = normalizeWeights(updatedW, updated.size)
+                    applyFreshOptions(updated, baseWeights)
                     if (isCreate) {
                         activePresetId = null
                         activePresetName = null
@@ -637,7 +672,7 @@ fun WheelScreen(
                     sheetMode = null
                     haptics.snap()
                 },
-                onSavePreset = { name, updated ->
+                onSavePreset = { name, updated, updatedW ->
                     val existingWheel = !isCreate && wheelPresets.any {
                         it.id == activePresetId && it.category == PresetCategory.WHEEL
                     }
@@ -646,17 +681,20 @@ fun WheelScreen(
                     } else {
                         activePresetId!!
                     }
+                    val normW = normalizeWeights(updatedW, updated.size)
                     val saved = SavedPreset(
                         id = targetId,
                         category = PresetCategory.WHEEL,
                         name = name,
-                        items = updated
+                        items = updated,
+                        weights = if (normW.any { it > 1 }) normW else emptyList()
                     )
                     onSavePreset(saved)
                     activePresetId = saved.id
                     activePresetName = saved.name
                     baseOptions = saved.items
-                    applyFreshOptions(saved.items)
+                    baseWeights = normW
+                    applyFreshOptions(saved.items, normW)
                     sheetMode = null
                     haptics.snap()
                 },
@@ -691,7 +729,8 @@ fun WheelScreen(
                             activePresetName = fallback?.name
                             val nextItems = fallback?.items?.takeIf { it.size >= 2 } ?: DefaultWheelOptions
                             baseOptions = nextItems
-                            applyFreshOptions(nextItems)
+                            baseWeights = normalizeWeights(fallback?.weights.orEmpty(), nextItems.size)
+                            applyFreshOptions(nextItems, baseWeights)
                         }
                         showDeleteConfirm = false
                         haptics.tick()
@@ -709,31 +748,67 @@ fun WheelScreen(
     }
 }
 
+private fun normalizeWeights(weights: List<Int>, size: Int): List<Int> {
+    if (size <= 0) return emptyList()
+    return List(size) { i -> weights.getOrElse(i) { 1 }.coerceIn(1, 10) }
+}
+
+private fun parseBulkWeightedLines(raw: String): Pair<List<String>, List<Int>> {
+    val items = mutableListOf<String>()
+    val weights = mutableListOf<Int>()
+    val weightSuffix = Regex("""^(.*?)\s*\*(\d+)\s*$""")
+    for (line in raw.lines()) {
+        val trimmed = line.trim()
+        if (trimmed.isEmpty()) continue
+        val m = weightSuffix.matchEntire(trimmed)
+        if (m != null && m.groupValues[1].trim().isNotEmpty()) {
+            items.add(m.groupValues[1].trim())
+            weights.add((m.groupValues[2].toIntOrNull() ?: 1).coerceIn(1, 10))
+        } else {
+            items.add(trimmed)
+            weights.add(1)
+        }
+    }
+    return items to weights
+}
+
 @Composable
 private fun WheelEditorSheetContent(
     isCreateNew: Boolean,
     initialName: String,
     initialOptions: List<String>,
+    initialWeights: List<Int>,
     hasExistingPreset: Boolean,
-    onApplyOnly: (List<String>) -> Unit,
-    onSavePreset: (String, List<String>) -> Unit,
+    onApplyOnly: (List<String>, List<Int>) -> Unit,
+    onSavePreset: (String, List<String>, List<Int>) -> Unit,
     onRequestDelete: () -> Unit
 ) {
     var presetName by remember { mutableStateOf(initialName) }
     var newOptionText by remember { mutableStateOf("") }
     var bulkMode by remember { mutableStateOf(false) }
-    var bulkText by remember { mutableStateOf(initialOptions.joinToString("\n")) }
+    var bulkText by remember {
+        mutableStateOf(
+            initialOptions.mapIndexed { i, s ->
+                val w = initialWeights.getOrElse(i) { 1 }
+                if (w > 1) "$s *$w" else s
+            }.joinToString("\n")
+        )
+    }
     var editingIndex by remember { mutableIntStateOf(-1) }
     var editingText by remember { mutableStateOf("") }
 
     val draftOptions = remember {
         mutableStateListOf<String>().apply { addAll(initialOptions) }
     }
+    val draftWeights = remember {
+        mutableStateListOf<Int>().apply { addAll(normalizeWeights(initialWeights, initialOptions.size)) }
+    }
 
     fun addItem() {
         val clean = newOptionText.trim()
         if (clean.isNotEmpty()) {
             draftOptions.add(clean)
+            draftWeights.add(1)
             newOptionText = ""
         }
     }
@@ -749,10 +824,10 @@ private fun WheelEditorSheetContent(
         editingText = ""
     }
 
-    val effectiveOptions = if (bulkMode) {
-        bulkText.lines().map { it.trim() }.filter { it.isNotEmpty() }
+    val (effectiveOptions, effectiveWeights) = if (bulkMode) {
+        parseBulkWeightedLines(bulkText)
     } else {
-        draftOptions.toList()
+        draftOptions.toList() to draftWeights.toList()
     }
     val canSave = effectiveOptions.size >= 2
 
@@ -780,13 +855,18 @@ private fun WheelEditorSheetContent(
                 selected = bulkMode,
                 onClick = {
                     if (bulkMode) {
-                        val parsed = bulkText.lines().map { it.trim() }.filter { it.isNotEmpty() }
+                        val (parsedItems, parsedWeights) = parseBulkWeightedLines(bulkText)
                         draftOptions.clear()
-                        draftOptions.addAll(parsed)
+                        draftOptions.addAll(parsedItems)
+                        draftWeights.clear()
+                        draftWeights.addAll(parsedWeights)
                         bulkMode = false
                     } else {
                         commitInlineEdit()
-                        bulkText = draftOptions.joinToString("\n")
+                        bulkText = draftOptions.mapIndexed { i, s ->
+                            val w = draftWeights.getOrElse(i) { 1 }
+                            if (w > 1) "$s *$w" else s
+                        }.joinToString("\n")
                         bulkMode = true
                     }
                 }
@@ -806,7 +886,7 @@ private fun WheelEditorSheetContent(
             OutlinedTextField(
                 value = bulkText,
                 onValueChange = { bulkText = it },
-                label = { Text("Один сектор на рядок (мін. 2)") },
+                label = { Text("Сектор або «Назва *3» для ваги") },
                 minLines = 5,
                 maxLines = 10,
                 colors = aleaTextFieldColors(),
@@ -847,7 +927,7 @@ private fun WheelEditorSheetContent(
             }
 
             Text(
-                text = "Сектори (${draftOptions.size}, мін. 2) — натисни на текст, щоб змінити",
+                text = "Сектори (${draftOptions.size}, мін. 2) — натисни «×N», щоб змінити вагу",
                 style = MaterialTheme.typography.labelMedium,
                 color = IvoryMuted
             )
@@ -859,6 +939,7 @@ private fun WheelEditorSheetContent(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 itemsIndexed(draftOptions) { idx, item ->
+                    val w = draftWeights.getOrElse(idx) { 1 }
                     Surface(
                         shape = RoundedCornerShape(12.dp),
                         color = TableFeltElevated,
@@ -869,7 +950,7 @@ private fun WheelEditorSheetContent(
                                 .fillMaxWidth()
                                 .padding(start = 12.dp, end = 2.dp, top = 4.dp, bottom = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Box(
                                 modifier = Modifier
@@ -910,12 +991,35 @@ private fun WheelEditorSheetContent(
                                         }
                                         .padding(vertical = 8.dp)
                                 )
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = if (w > 1) BrassGold.copy(alpha = 0.22f) else TableFeltDeep,
+                                    border = BorderStroke(1.dp, if (w > 1) BrassGold else TableFeltBorder),
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable {
+                                            val nextW = if (w >= 10) 1 else w + 1
+                                            if (idx < draftWeights.size) {
+                                                draftWeights[idx] = nextW
+                                            }
+                                        }
+                                ) {
+                                    Text(
+                                        text = "×$w",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = if (w > 1) BrassBright else IvoryMuted,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
+                                    )
+                                }
                                 IconButton(
                                     onClick = {
-                                        if (draftOptions.size > 2) draftOptions.removeAt(idx)
+                                        if (draftOptions.size > 2) {
+                                            draftOptions.removeAt(idx)
+                                            if (idx < draftWeights.size) draftWeights.removeAt(idx)
+                                        }
                                     },
                                     enabled = draftOptions.size > 2,
-                                    modifier = Modifier.size(48.dp)
+                                    modifier = Modifier.size(44.dp)
                                 ) {
                                     Icon(
                                         imageVector = Icons.Outlined.Close,
@@ -948,7 +1052,7 @@ private fun WheelEditorSheetContent(
                     text = "Застосувати",
                     onClick = {
                         commitInlineEdit()
-                        if (canSave) onApplyOnly(effectiveOptions)
+                        if (canSave) onApplyOnly(effectiveOptions, effectiveWeights)
                     },
                     enabled = canSave
                 )
@@ -959,7 +1063,7 @@ private fun WheelEditorSheetContent(
                     commitInlineEdit()
                     if (canSave) {
                         val finalName = presetName.trim().ifEmpty { "Моє колесо" }
-                        onSavePreset(finalName, effectiveOptions)
+                        onSavePreset(finalName, effectiveOptions, effectiveWeights)
                     }
                 },
                 enabled = canSave,
@@ -981,6 +1085,7 @@ private fun WheelEditorSheetContent(
 @Composable
 private fun WheelCanvas(
     options: List<String>,
+    weights: List<Int>,
     colorIndices: List<Int>,
     rotationDegrees: Float,
     pointerAngle: Float,
@@ -1018,27 +1123,38 @@ private fun WheelCanvas(
         val outerR = size.minDimension / 2f - 14.dp.toPx()
         val wheelR = outerR - 9.dp.toPx()
         val count = maxOf(1, options.size)
-        val baseSweep = 360f / count
+        val normWeights = normalizeWeights(weights, count)
+        val totalBaseWeight = normWeights.sum().toFloat().coerceAtLeast(1f)
+        val baseSweeps = FloatArray(count) { i -> 360f * (normWeights[i] / totalBaseWeight) }
+        val baseStarts = FloatArray(count)
+        run {
+            var acc = rotationDegrees
+            for (i in 0 until count) {
+                baseStarts[i] = acc
+                acc += baseSweeps[i]
+            }
+        }
         val collapseT = if (isEliminatingSlice) {
             WheelCollapseEasing.transform(eliminationProgress.coerceIn(0f, 1f))
         } else {
             0f
         }
+        val elimBaseSweep = if (isEliminatingSlice) baseSweeps[eliminatingIndex] else 0f
         val origWinnerMid = if (isEliminatingSlice) {
-            rotationDegrees + (eliminatingIndex + 0.5f) * baseSweep
+            baseStarts[eliminatingIndex] + elimBaseSweep / 2f
         } else {
             0f
         }
-        val totalWeight = if (isEliminatingSlice && count > 1) count - collapseT else count.toFloat()
-        val winnerSweep = if (isEliminatingSlice && count > 1) {
-            360f * ((1f - collapseT) / totalWeight)
+        val wElim = if (isEliminatingSlice) normWeights[eliminatingIndex].toFloat() else 0f
+        val totalWeight = if (isEliminatingSlice && count > 1) {
+            (totalBaseWeight - wElim * collapseT).coerceAtLeast(1f)
         } else {
-            baseSweep
+            totalBaseWeight
         }
-        val otherSweep = if (isEliminatingSlice && count > 1) {
-            360f * (1f / totalWeight)
+        val winnerSweep = if (isEliminatingSlice && count > 1) {
+            360f * ((wElim * (1f - collapseT)) / totalWeight)
         } else {
-            baseSweep
+            elimBaseSweep
         }
 
         // Ground shadow under wheel rim
@@ -1071,19 +1187,21 @@ private fun WheelCanvas(
 
         val sliceAngles = FloatArray(count)
         val sliceSweeps = FloatArray(count)
-        for (i in 0 until count) {
-            if (isEliminatingSlice && count > 1) {
-                if (i == eliminatingIndex) {
-                    sliceAngles[i] = origWinnerMid - winnerSweep / 2f
-                    sliceSweeps[i] = winnerSweep
-                } else {
-                    val steps = (i - eliminatingIndex + count) % count
-                    sliceAngles[i] = origWinnerMid + winnerSweep / 2f + (steps - 1) * otherSweep
-                    sliceSweeps[i] = otherSweep
-                }
-            } else {
-                sliceAngles[i] = rotationDegrees + i * baseSweep
-                sliceSweeps[i] = baseSweep
+        if (isEliminatingSlice && count > 1) {
+            sliceAngles[eliminatingIndex] = origWinnerMid - winnerSweep / 2f
+            sliceSweeps[eliminatingIndex] = winnerSweep
+            var cursor = origWinnerMid + winnerSweep / 2f
+            for (step in 1 until count) {
+                val i = (eliminatingIndex + step) % count
+                val sw = 360f * (normWeights[i] / totalWeight)
+                sliceAngles[i] = cursor
+                sliceSweeps[i] = sw
+                cursor += sw
+            }
+        } else {
+            for (i in 0 until count) {
+                sliceAngles[i] = baseStarts[i]
+                sliceSweeps[i] = baseSweeps[i]
             }
         }
 
@@ -1204,7 +1322,7 @@ private fun WheelCanvas(
 
         // 5. Lifted-off dissolving ghost slice + brass ember burst
         if (isEliminatingSlice) {
-            val origStart = rotationDegrees + eliminatingIndex * baseSweep
+            val origStart = baseStarts[eliminatingIndex]
             val midRad = Math.toRadians(origWinnerMid.toDouble())
             val cosMid = cos(midRad).toFloat()
             val sinMid = sin(midRad).toFloat()
@@ -1228,7 +1346,7 @@ private fun WheelCanvas(
                     drawArc(
                         color = ghostFill.copy(alpha = 0.92f * ghostAlpha),
                         startAngle = origStart,
-                        sweepAngle = baseSweep,
+                        sweepAngle = elimBaseSweep,
                         useCenter = true,
                         topLeft = wheelTopLeft,
                         size = wheelArcSize
@@ -1236,7 +1354,7 @@ private fun WheelCanvas(
                     drawArc(
                         color = BrassBright.copy(alpha = ghostAlpha),
                         startAngle = origStart,
-                        sweepAngle = baseSweep,
+                        sweepAngle = elimBaseSweep,
                         useCenter = true,
                         topLeft = wheelTopLeft,
                         size = wheelArcSize,
@@ -1266,7 +1384,7 @@ private fun WheelCanvas(
                 if (alpha <= 0.01f) continue
 
                 val travelEase = 1f - (1f - p).pow(2)
-                val ang = origStart + baseSweep * spark.angleFrac +
+                val ang = origStart + elimBaseSweep * spark.angleFrac +
                     (spark.angleFrac - 0.5f) * 8f * travelEase
                 val sparkRad = Math.toRadians(ang.toDouble())
                 val dist = wheelR * spark.radialFrac + spark.speedDp.dp.toPx() * travelEase
