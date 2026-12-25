@@ -3,7 +3,8 @@ package com.alea.trng.ui.screens
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -46,6 +47,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -102,10 +104,7 @@ import com.alea.trng.ui.theme.TableFeltElevated
 import com.alea.trng.ui.theme.rememberReducedMotion
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlin.math.PI
-import kotlin.math.abs
 import kotlin.math.cos
-import kotlin.math.pow
 import kotlin.math.sin
 
 private const val MAX_TOTAL_DICE = 24
@@ -138,12 +137,13 @@ fun DiceScreen(
     var activePresetId by rememberSaveable { mutableStateOf(initialPreset?.id) }
     var displayedResult by remember { mutableStateOf<DiceRollResult?>(null) }
     var restingTilts by remember { mutableStateOf<List<Float>>(emptyList()) }
+    var rollSeq by remember { mutableIntStateOf(0) }
     var isRolling by remember { mutableStateOf(false) }
     var showSaveDialog by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
 
-    // One clean 3D toss progress (0 -> 1); values swap ONLY once at edge-on mid-flip so pips never flicker.
-    val throwProgress = remember { Animatable(1f) }
+    // Brief cup-shake & exit pulse before new dice drop individually onto the felt
+    val exitAlpha = remember { Animatable(1f) }
 
     fun loadPreset(preset: SavedPreset) {
         DieType.entries.forEach { counts[it] = 0 }
@@ -193,36 +193,32 @@ fun DiceScreen(
             isRolling = true
             haptics.snap()
 
-            // Roll real TRNG outcome once upfront; reveal only when dice turn edge-on.
             val finalRes = engine.roll(specs, modifierVal)
             val newTilts = List(finalRes.rolls.size) {
-                (trng.nextDouble().toFloat() * 2f - 1f) * 8.5f
+                (trng.nextDouble().toFloat() * 2f - 1f) * 8f
             }
 
-            if (reducedMotion) {
-                displayedResult = finalRes
-                restingTilts = newTilts
-                throwProgress.snapTo(1f)
-            } else {
-                // Keep previous dice visible during launch; swap face at edge-on mid-air
-                if (displayedResult == null) {
-                    displayedResult = finalRes
-                    restingTilts = newTilts
-                }
-                throwProgress.snapTo(0f)
+            if (!reducedMotion && displayedResult != null) {
+                exitAlpha.animateTo(0f, tween(110))
+            }
 
-                val totalDur = (600 + minOf(finalRes.rolls.size, 6) * 28).coerceAtMost(780)
-                val swapJob = launch {
-                    delay((totalDur * 0.38f).toLong())
-                    displayedResult = finalRes
-                    restingTilts = newTilts
+            displayedResult = finalRes
+            restingTilts = newTilts
+            rollSeq++
+            exitAlpha.snapTo(1f)
+
+            if (!reducedMotion) {
+                val staggerMs = 45L
+                val taps = minOf(finalRes.rolls.size, 4)
+                for (i in 0 until taps) {
+                    launch {
+                        delay(190L + i * staggerMs)
+                        if (i == taps - 1) haptics.thud() else haptics.tick()
+                    }
                 }
-                launch {
-                    delay((totalDur * 0.72f).toLong())
-                    haptics.thud()
-                }
-                throwProgress.animateTo(1f, tween(durationMillis = totalDur, easing = LinearEasing))
-                swapJob.join()
+                delay(280L + (finalRes.rolls.size.coerceAtMost(8) * staggerMs))
+            } else {
+                haptics.thud()
             }
 
             val breakdown = finalRes.rolls.joinToString(", ") { "${it.type.label}:${it.value}" }
@@ -364,75 +360,22 @@ fun DiceScreen(
                             )
                         }
 
-                        val baseP = throwProgress.value
-                        val hopHeightPx = with(density) { 46.dp.toPx() }
-                        val bounceHeightPx = with(density) { 11.dp.toPx() }
-
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier
+                                .padding(top = 8.dp, bottom = 4.dp)
+                                .graphicsLayer { alpha = exitAlpha.value }
                         ) {
                             res.rolls.forEachIndexed { idx, dieRoll ->
-                                // Slight stagger so dice feel thrown by hand instead of moving in lockstep
-                                val stagger = (idx * 0.045f).coerceAtMost(0.24f)
-                                val p = if (baseP >= 1f) 1f else ((baseP - stagger) / (1f - stagger)).coerceIn(0f, 1f)
-
-                                val hopPx: Float
-                                val spinZ: Float
-                                val flipScaleX: Float
-                                val showFace: Boolean
-                                val liftNorm: Float
-
                                 val targetTilt = restingTilts.getOrElse(idx) { 0f }
-                                if (p < 0.72f) {
-                                    // Flight parabola + full clean tumble turning edge-on near 0.36
-                                    val u = p / 0.72f
-                                    val h = 4f * u * (1f - u)
-                                    hopPx = -h * hopHeightPx
-                                    liftNorm = h
-                                    val dir = if (idx % 2 == 0) 1f else -1f
-                                    spinZ = dir * (u * 360f) + targetTilt * u
-                                    val flipCos = abs(cos(u * PI).toFloat())
-                                    flipScaleX = flipCos.coerceAtLeast(0.08f)
-                                    showFace = flipCos > 0.22f
-                                } else {
-                                    // Gentle felt bounce and settle into resting tilt
-                                    val b = (p - 0.72f) / 0.28f
-                                    val decay = (1f - b).pow(2)
-                                    hopPx = -abs(sin(b * PI)).toFloat() * decay * bounceHeightPx
-                                    liftNorm = (hopPx / -hopHeightPx).coerceIn(0f, 0.3f)
-                                    spinZ = targetTilt + sin(b * PI * 2.0).toFloat() * decay * 4f
-                                    flipScaleX = 1f
-                                    showFace = true
-                                }
-
-                                val shadowScale = (1f + liftNorm * 0.3f)
-                                val shadowAlpha = (0.42f - liftNorm * 0.25f).coerceIn(0.14f, 0.42f)
-
-                                Column(
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(3.dp)
-                                ) {
-                                    DieVisualCard(
+                                key(rollSeq, idx) {
+                                    SettlingDieItem(
                                         roll = dieRoll,
-                                        showFace = showFace,
-                                        modifier = Modifier
-                                            .size(66.dp)
-                                            .graphicsLayer {
-                                                translationY = hopPx
-                                                rotationZ = spinZ
-                                                scaleX = flipScaleX * (1f + liftNorm * 0.14f)
-                                                scaleY = 1f + liftNorm * 0.14f
-                                            }
-                                            .semantics {
-                                                contentDescription = "${dieRoll.type.label}: ${dieRoll.value}"
-                                            }
-                                    )
-                                    Box(
-                                        modifier = Modifier
-                                            .size(width = (44f * shadowScale).dp, height = 5.dp)
-                                            .clip(CircleShape)
-                                            .background(Color.Black.copy(alpha = shadowAlpha))
+                                        index = idx,
+                                        targetTilt = targetTilt,
+                                        reducedMotion = reducedMotion,
+                                        densityPx = density.density
                                     )
                                 }
                             }
@@ -679,6 +622,74 @@ fun DiceScreen(
                     Text("Скасувати", color = BrassGold)
                 }
             }
+        )
+    }
+}
+
+/**
+ * Each die drops individually onto the felt with a crisp spring settle—no squashing or flickering pips.
+ */
+@Composable
+private fun SettlingDieItem(
+    roll: DieRoll,
+    index: Int,
+    targetTilt: Float,
+    reducedMotion: Boolean,
+    densityPx: Float
+) {
+    val drop = remember { Animatable(if (reducedMotion) 1f else 0f) }
+
+    LaunchedEffect(Unit) {
+        if (!reducedMotion) {
+            delay((index.coerceAtMost(8) * 45L))
+            drop.animateTo(
+                targetValue = 1f,
+                animationSpec = spring(
+                    dampingRatio = 0.56f,
+                    stiffness = Spring.StiffnessMediumLow
+                )
+            )
+        }
+    }
+
+    val p = drop.value
+    val startY = -36f * densityPx
+    val startScale = 1.28f
+    val startRotOffset = if (index % 2 == 0) -24f else 24f
+
+    val ty = startY * (1f - p)
+    val scale = 1f + (startScale - 1f) * (1f - p)
+    val rot = targetTilt + startRotOffset * (1f - p)
+    val alpha = (p * 2.2f).coerceIn(0f, 1f)
+    val liftNorm = (1f - p).coerceIn(0f, 1f)
+    val shadowScale = 1f + liftNorm * 0.25f
+    val shadowAlpha = (0.44f - liftNorm * 0.28f).coerceIn(0.10f, 0.44f)
+
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(3.dp)
+    ) {
+        DieVisualCard(
+            roll = roll,
+            showFace = true,
+            modifier = Modifier
+                .size(66.dp)
+                .graphicsLayer {
+                    translationY = ty
+                    rotationZ = rot
+                    scaleX = scale
+                    scaleY = scale
+                    this.alpha = alpha
+                }
+                .semantics {
+                    contentDescription = "${roll.type.label}: ${roll.value}"
+                }
+        )
+        Box(
+            modifier = Modifier
+                .size(width = (44f * shadowScale).dp, height = 5.dp)
+                .clip(CircleShape)
+                .background(Color.Black.copy(alpha = shadowAlpha * alpha))
         )
     }
 }

@@ -17,6 +17,8 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.offset
@@ -37,6 +39,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -66,6 +69,7 @@ import com.alea.trng.core.DeckEngine
 import com.alea.trng.core.DeckType
 import com.alea.trng.core.PlayingCard
 import com.alea.trng.core.Rank
+import com.alea.trng.core.Suit
 import com.alea.trng.core.TrngEngine
 import com.alea.trng.data.HapticsHelper
 import com.alea.trng.data.ToolKind
@@ -79,6 +83,7 @@ import com.alea.trng.ui.theme.BrassGold
 import com.alea.trng.ui.theme.BrassMuted
 import com.alea.trng.ui.theme.CharcoalSuit
 import com.alea.trng.ui.theme.CrimsonCard
+import com.alea.trng.ui.theme.CrimsonSuit
 import com.alea.trng.ui.theme.IvoryCard
 import com.alea.trng.ui.theme.IvoryInk
 import com.alea.trng.ui.theme.IvoryMuted
@@ -106,6 +111,7 @@ fun CardsScreen(
     val density = LocalDensity.current
     val reducedMotion = rememberReducedMotion()
     val trayListState = rememberLazyListState()
+    val screenScrollState = rememberScrollState()
 
     var deckType by remember { mutableStateOf(DeckType.DECK_52) }
     var remaining by remember { mutableStateOf(engine.createShuffledDeck(DeckType.DECK_52)) }
@@ -172,8 +178,9 @@ fun CardsScreen(
                     dealProgress.snapTo(1f)
                 }
 
-                // Commit landed card into reveal slot atomically before removing flying overlay
-                drawn = listOf(card) + drawn
+                // Commit landed card into reveal slot atomically before removing flying overlay.
+                // Append to the end so new cards appear chronologically left-to-right.
+                drawn = drawn + card
                 inspectedCard = card
                 dealingCard = null
                 shownDeckOffset = 0
@@ -186,9 +193,6 @@ fun CardsScreen(
             }
 
             if (newlyDrawn.isNotEmpty()) {
-                if (!showGridView) {
-                    runCatching { trayListState.scrollToItem(0) }
-                }
                 val title = newlyDrawn.joinToString(" ") { it.shortTitle }
                 onRecordHistory(
                     ToolKind.CARDS,
@@ -203,6 +207,12 @@ fun CardsScreen(
     val dealFiveLabel = if (remaining.size in 1..4) "Роздати ${remaining.size}" else "Роздати 5"
     val visualDeckCount = remaining.size + shownDeckOffset
 
+    LaunchedEffect(drawn.size, showGridView) {
+        if (drawn.isNotEmpty() && !showGridView) {
+            runCatching { trayListState.animateScrollToItem(drawn.lastIndex) }
+        }
+    }
+
     Column(modifier = modifier.fillMaxSize()) {
         ToolTopBar(
             title = "Колода карт",
@@ -213,7 +223,7 @@ fun CardsScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(screenScrollState)
                 .padding(horizontal = 16.dp, vertical = 6.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
@@ -234,10 +244,10 @@ fun CardsScreen(
                 BoxWithConstraints(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 18.dp)
+                        .padding(horizontal = 18.dp, vertical = 18.dp)
                 ) {
-                    val cardW = 112.dp
-                    val cardH = 162.dp
+                    val cardW = 124.dp
+                    val cardH = 178.dp
                     val travelPx = with(density) { (maxWidth - cardW).toPx().coerceAtLeast(0f) }
                     val splitWave = sin(shuffleProgress.value * PI).toFloat()
                     val splitShiftPx = with(density) { 26.dp.toPx() } * splitWave
@@ -440,69 +450,116 @@ fun CardsScreen(
                 )
             }
 
-            if (drawn.isNotEmpty()) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+            // Drawn tray wrapped in a balanced FeltCard with live suit counts so no dead space remains
+            FeltCard(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Text(
-                        text = "Відкриті карти (${drawn.size})",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = IvoryInk
-                    )
-                    IconButton(
-                        onClick = { showGridView = !showGridView },
-                        modifier = Modifier.size(48.dp)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(
-                            imageVector = if (showGridView) Icons.Outlined.ViewCarousel else Icons.Outlined.GridView,
-                            contentDescription = if (showGridView) "Стрічка карт" else "Сітка карт",
-                            tint = BrassGold
+                        Text(
+                            text = if (drawn.isEmpty()) "Відкриті карти" else "Відкриті (${drawn.size})",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = IvoryInk
                         )
-                    }
-                }
-
-                if (showGridView) {
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        drawn.forEach { card ->
-                            PlayingCardView(
-                                card = card,
-                                isHighlighted = card == inspectedCard,
-                                modifier = Modifier
-                                    .size(width = 72.dp, height = 104.dp)
-                                    .clickable {
-                                        inspectedCard = card
-                                        landingTiltZ = 0f
-                                        haptics.tick()
-                                    }
-                            )
+                        if (drawn.isNotEmpty()) {
+                            IconButton(
+                                onClick = { showGridView = !showGridView },
+                                modifier = Modifier.size(44.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (showGridView) Icons.Outlined.ViewCarousel else Icons.Outlined.GridView,
+                                    contentDescription = if (showGridView) "Стрічка карт" else "Сітка карт",
+                                    tint = BrassGold
+                                )
+                            }
                         }
                     }
-                } else {
-                    LazyRow(
-                        state = trayListState,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        contentPadding = PaddingValues(vertical = 4.dp)
-                    ) {
-                        items(
-                            items = drawn,
-                            key = { c -> "${c.rank.name}_${c.suit?.name}_${c.isRedJoker}" }
-                        ) { card ->
-                            PlayingCardView(
-                                card = card,
-                                isHighlighted = card == inspectedCard,
-                                modifier = Modifier
-                                    .size(width = 86.dp, height = 124.dp)
-                                    .clickable {
-                                        inspectedCard = card
-                                        landingTiltZ = 0f
-                                        haptics.tick()
+
+                    if (drawn.isEmpty()) {
+                        Text(
+                            text = "Тут з’являться витягнуті карти — зліва направо, із підсвіткою останньої.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = IvoryMuted
+                        )
+                    } else {
+                        // Compact suit breakdown bar
+                        val spades = drawn.count { it.suit == Suit.SPADES }
+                        val hearts = drawn.count { it.suit == Suit.HEARTS }
+                        val diamonds = drawn.count { it.suit == Suit.DIAMONDS }
+                        val clubs = drawn.count { it.suit == Suit.CLUBS }
+                        val jokers = drawn.count { it.rank == Rank.JOKER }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("♠ $spades", style = MaterialTheme.typography.labelMedium, color = IvoryInk)
+                            Text("♥ $hearts", style = MaterialTheme.typography.labelMedium, color = CrimsonSuit)
+                            Text("♦ $diamonds", style = MaterialTheme.typography.labelMedium, color = CrimsonSuit)
+                            Text("♣ $clubs", style = MaterialTheme.typography.labelMedium, color = IvoryInk)
+                            if (jokers > 0) {
+                                Text("★ $jokers", style = MaterialTheme.typography.labelMedium, color = BrassBright)
+                            }
+                        }
+
+                        if (showGridView) {
+                            // Full-width balanced 4-column grid with zero trailing gap
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                drawn.chunked(4).forEach { rowCards ->
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        rowCards.forEach { card ->
+                                            PlayingCardView(
+                                                card = card,
+                                                isHighlighted = card == inspectedCard,
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .aspectRatio(0.69f)
+                                                    .clickable {
+                                                        inspectedCard = card
+                                                        landingTiltZ = 0f
+                                                        haptics.tick()
+                                                    }
+                                            )
+                                        }
+                                        repeat(4 - rowCards.size) {
+                                            Spacer(Modifier.weight(1f))
+                                        }
                                     }
-                            )
+                                }
+                            }
+                        } else {
+                            LazyRow(
+                                state = trayListState,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                contentPadding = PaddingValues(vertical = 2.dp)
+                            ) {
+                                items(
+                                    items = drawn,
+                                    key = { c -> "${c.rank.name}_${c.suit?.name}_${c.isRedJoker}" }
+                                ) { card ->
+                                    PlayingCardView(
+                                        card = card,
+                                        isHighlighted = card == inspectedCard,
+                                        modifier = Modifier
+                                            .size(width = 82.dp, height = 118.dp)
+                                            .clickable {
+                                                inspectedCard = card
+                                                landingTiltZ = 0f
+                                                haptics.tick()
+                                            }
+                                    )
+                                }
+                            }
                         }
                     }
                 }
