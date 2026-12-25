@@ -510,17 +510,18 @@ fun CardsScreen(
                         }
 
                         if (showGridView) {
-                            // Full-width balanced 4-column grid with zero trailing gap
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                drawn.chunked(4).forEach { rowCards ->
+                            // Full-width balanced 5-column grid so a 5-card deal fits cleanly on one row
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                drawn.chunked(5).forEach { rowCards ->
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
                                         rowCards.forEach { card ->
                                             PlayingCardView(
                                                 card = card,
                                                 isHighlighted = card == inspectedCard,
+                                                compact = true,
                                                 modifier = Modifier
                                                     .weight(1f)
                                                     .aspectRatio(0.69f)
@@ -531,33 +532,40 @@ fun CardsScreen(
                                                     }
                                             )
                                         }
-                                        repeat(4 - rowCards.size) {
+                                        repeat(5 - rowCards.size) {
                                             Spacer(Modifier.weight(1f))
                                         }
                                     }
                                 }
                             }
                         } else {
-                            LazyRow(
-                                state = trayListState,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                contentPadding = PaddingValues(vertical = 2.dp)
-                            ) {
-                                items(
-                                    items = drawn,
-                                    key = { c -> "${c.rank.name}_${c.suit?.name}_${c.isRedJoker}" }
-                                ) { card ->
-                                    PlayingCardView(
-                                        card = card,
-                                        isHighlighted = card == inspectedCard,
-                                        modifier = Modifier
-                                            .size(width = 82.dp, height = 118.dp)
-                                            .clickable {
-                                                inspectedCard = card
-                                                landingTiltZ = 0f
-                                                haptics.tick()
-                                            }
-                                    )
+                            // Size cards dynamically so all 5 cards of a standard deal fit simultaneously
+                            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                                val gap = 6.dp
+                                val compactW = ((maxWidth - gap * 4) / 5f).coerceIn(58.dp, 86.dp)
+                                val compactH = compactW / 0.69f
+                                LazyRow(
+                                    state = trayListState,
+                                    horizontalArrangement = Arrangement.spacedBy(gap),
+                                    contentPadding = PaddingValues(vertical = 2.dp)
+                                ) {
+                                    items(
+                                        items = drawn,
+                                        key = { c -> "${c.rank.name}_${c.suit?.name}_${c.isRedJoker}" }
+                                    ) { card ->
+                                        PlayingCardView(
+                                            card = card,
+                                            isHighlighted = card == inspectedCard,
+                                            compact = true,
+                                            modifier = Modifier
+                                                .size(width = compactW, height = compactH)
+                                                .clickable {
+                                                    inspectedCard = card
+                                                    landingTiltZ = 0f
+                                                    haptics.tick()
+                                                }
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -640,6 +648,7 @@ private fun CardBackView(modifier: Modifier = Modifier) {
 private fun PlayingCardView(
     card: PlayingCard,
     isHighlighted: Boolean = false,
+    compact: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val ink = if (card.isRed) CrimsonCard else CharcoalSuit
@@ -655,10 +664,15 @@ private fun PlayingCardView(
         else -> card.rank.label
     }
     val spokenName = if (isJoker) card.shortTitle else "${card.rank.label} ${card.suit?.nameUk.orEmpty()}"
+    val cornerPad = if (compact) 4.dp else 7.dp
+    val cornerShape = if (compact) RoundedCornerShape(10.dp) else RoundedCornerShape(14.dp)
+    val rankFontSize = if (compact) 12.sp else 15.sp
+    val suitFontSize = if (compact) (if (isJoker) 9.sp else 10.sp) else (if (isJoker) 11.sp else 13.sp)
+    val centerFontSize = if (compact) 22.sp else 32.sp
 
     Surface(
         modifier = modifier.clearAndSetSemantics { contentDescription = spokenName },
-        shape = RoundedCornerShape(14.dp),
+        shape = cornerShape,
         color = IvoryCard,
         border = BorderStroke(
             width = if (isHighlighted) 2.2.dp else 1.2.dp,
@@ -668,7 +682,7 @@ private fun PlayingCardView(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(7.dp)
+                .padding(cornerPad)
         ) {
             Column(
                 modifier = Modifier.align(Alignment.TopStart),
@@ -678,22 +692,22 @@ private fun PlayingCardView(
                     text = rankText,
                     fontFamily = FontFamily.Serif,
                     fontWeight = FontWeight.Bold,
-                    fontSize = 15.sp,
+                    fontSize = rankFontSize,
                     color = ink,
-                    lineHeight = 15.sp
+                    lineHeight = rankFontSize
                 )
                 Text(
                     text = if (isJoker) "JK" else suitText,
-                    fontSize = if (isJoker) 11.sp else 13.sp,
+                    fontSize = suitFontSize,
                     fontWeight = if (isJoker) FontWeight.Bold else FontWeight.Normal,
                     color = ink,
-                    lineHeight = 13.sp
+                    lineHeight = suitFontSize
                 )
             }
 
             Text(
                 text = if (isJoker) (if (card.isRedJoker) "★" else "✦") else suitText,
-                fontSize = 32.sp,
+                fontSize = centerFontSize,
                 color = ink,
                 modifier = Modifier.align(Alignment.Center)
             )
@@ -708,16 +722,16 @@ private fun PlayingCardView(
                     text = rankText,
                     fontFamily = FontFamily.Serif,
                     fontWeight = FontWeight.Bold,
-                    fontSize = 15.sp,
+                    fontSize = rankFontSize,
                     color = ink,
-                    lineHeight = 15.sp
+                    lineHeight = rankFontSize
                 )
                 Text(
                     text = if (isJoker) "JK" else suitText,
-                    fontSize = if (isJoker) 11.sp else 13.sp,
+                    fontSize = suitFontSize,
                     fontWeight = if (isJoker) FontWeight.Bold else FontWeight.Normal,
                     color = ink,
-                    lineHeight = 13.sp
+                    lineHeight = suitFontSize
                 )
             }
         }
