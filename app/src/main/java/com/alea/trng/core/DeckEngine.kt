@@ -38,6 +38,13 @@ data class PlayingCard(
         } else {
             "${rank.label}${suit?.symbol.orEmpty()}"
         }
+
+    val compactTitle: String
+        get() = if (rank == Rank.JOKER) {
+            if (isRedJoker) "R★" else "B★"
+        } else {
+            "${rank.label}${suit?.symbol.orEmpty()}"
+        }
 }
 
 enum class DeckType(val labelUk: String) {

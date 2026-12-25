@@ -2,6 +2,7 @@ package com.alea.trng.ui.screens
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
@@ -24,6 +25,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyRow
@@ -71,6 +73,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.alea.trng.core.DiceEngine
 import com.alea.trng.core.DiceRollResult
@@ -315,11 +319,12 @@ fun DiceScreen(
                 }
             }
 
-            // Tray result display
+            // Tray result display — fixed slots prevent vertical layout jump while rolling
             FeltCard(brassAccent = true, elevated = true) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .animateContentSize(animationSpec = tween(180))
                         .padding(16.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -337,28 +342,41 @@ fun DiceScreen(
                             color = IvoryMuted
                         )
                     } else {
-                        AnimatedContent(
-                            targetState = if (isRolling) "…" else res.total.toString(),
-                            transitionSpec = {
-                                (slideInVertically(tween(170)) { it / 2 } + fadeIn(tween(170)))
-                                    .togetherWith(slideOutVertically(tween(100)) { -it / 2 } + fadeOut(tween(100)))
-                            },
-                            label = "diceTotal"
-                        ) { textTotal ->
-                            Text(
-                                text = textTotal,
-                                style = MaterialTheme.typography.displayLarge,
-                                color = if (isRolling) IvoryMuted else BrassBright
-                            )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 52.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            AnimatedContent(
+                                targetState = if (isRolling) "…" else res.total.toString(),
+                                transitionSpec = {
+                                    (slideInVertically(tween(170)) { it / 2 } + fadeIn(tween(170)))
+                                        .togetherWith(slideOutVertically(tween(100)) { -it / 2 } + fadeOut(tween(100)))
+                                },
+                                label = "diceTotal"
+                            ) { textTotal ->
+                                Text(
+                                    text = textTotal,
+                                    style = MaterialTheme.typography.displayLarge,
+                                    color = if (isRolling) IvoryMuted else BrassBright,
+                                    maxLines = 1
+                                )
+                            }
                         }
 
-                        if (!isRolling) {
-                            Text(
-                                text = buildGroupBreakdown(res),
-                                style = MonoReadoutMedium,
-                                color = IvoryMuted
-                            )
-                        }
+                        // Always keep breakdown slot measured so the card never jumps up/down during a roll
+                        Text(
+                            text = buildGroupBreakdown(res),
+                            style = MonoReadoutMedium,
+                            color = IvoryMuted,
+                            textAlign = TextAlign.Center,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .graphicsLayer { alpha = if (isRolling) 0f else 1f }
+                        )
 
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(12.dp),

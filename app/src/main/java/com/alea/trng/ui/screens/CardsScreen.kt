@@ -193,7 +193,7 @@ fun CardsScreen(
             }
 
             if (newlyDrawn.isNotEmpty()) {
-                val title = newlyDrawn.joinToString(" ") { it.shortTitle }
+                val title = newlyDrawn.joinToString(" ") { it.compactTitle }
                 onRecordHistory(
                     ToolKind.CARDS,
                     title,
